@@ -245,7 +245,15 @@ def test_admin_monitors_workflows(
     live_server, driver, admin_user, force_login, save_screenshot
 ):
     from selenium.webdriver.common.by import By
-    from selenium.webdriver.support.ui import Select
+    from selenium.webdriver.support import expected_conditions as ec
+    from selenium.webdriver.support.ui import Select, WebDriverWait
+
+    wait = WebDriverWait(driver, 10)
+    result_count = (By.ID, "result-count")
+    apply_filters = (
+        By.CSS_SELECTOR,
+        "#content details form button[type='submit']",
+    )
 
     bulk = BulkWorkflowRequestFactory(
         phase=BulkWorkflowRequest.Phase.L2, requested_by=admin_user
@@ -279,10 +287,8 @@ def test_admin_monitors_workflows(
     driver.find_element(By.CSS_SELECTOR, "#content summary").click()
     Select(driver.find_element(By.NAME, "phase")).select_by_value("2")
     driver.find_element(By.NAME, "review_id").send_keys(str(bulk.review_id))
-    driver.find_element(
-        By.CSS_SELECTOR, "#content button[type='submit']"
-    ).click()
-    assert driver.find_element(By.ID, "result-count").text == "Showing 1 of 1"
+    driver.find_element(*apply_filters).click()
+    wait.until(ec.text_to_be_present_in_element(result_count, "Showing 1 of 1"))
     bulk_link = driver.find_element(By.CSS_SELECTOR, "#content tbody th a")
     assert bulk_link.get_attribute("href") == live_server.url + reverse(
         "phase2_bulk_workflow_status", args=[bulk.review_id, bulk.pk]
@@ -303,10 +309,8 @@ def test_admin_monitors_workflows(
     Select(
         driver.find_element(By.NAME, "should_download_pdf")
     ).select_by_value("false")
-    driver.find_element(
-        By.CSS_SELECTOR, "#content button[type='submit']"
-    ).click()
-    assert driver.find_element(By.ID, "result-count").text == "Showing 1 of 1"
+    driver.find_element(*apply_filters).click()
+    wait.until(ec.text_to_be_present_in_element(result_count, "Showing 1 of 1"))
     row = driver.find_element(By.CSS_SELECTOR, "#content tbody tr")
     assert "PDF processing failed." in row.text
     links = {
