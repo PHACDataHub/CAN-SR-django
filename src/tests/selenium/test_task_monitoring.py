@@ -7,6 +7,12 @@ import pytest
 from django_tasks_db.compat import TaskResultStatus
 from django_tasks_db.models import DBTaskResult, get_date_max
 
+from my_app.model_factories import (
+    BulkWorkflowRequestFactory,
+    Phase2CitationWorkflowRequestFactory,
+)
+from my_app.models import BulkWorkflowRequest
+from my_app.models.workflow import WorkflowStatus
 from my_app.views.task_monitoring import TaskListView
 from tests.selenium.visual_comparison_utils import set_viewport
 
@@ -55,12 +61,28 @@ def task_rows():
 
 
 def test_admin_filters_background_tasks(
-    live_server, driver, admin_user, force_login, save_screenshot, task_rows
+    live_server,
+    driver,
+    admin_user,
+    force_login,
+    save_screenshot,
+    task_rows,
+    request,
 ):
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support import expected_conditions as ec
     from selenium.webdriver.support.ui import Select, WebDriverWait
 
+    request.addfinalizer(lambda: set_viewport(driver))
+    driver.execute_cdp_cmd(
+        "Emulation.setDeviceMetricsOverride",
+        {
+            "width": 1280,
+            "height": 1050,
+            "deviceScaleFactor": 1,
+            "mobile": False,
+        },
+    )
     wait = WebDriverWait(driver, 10)
     force_login(admin_user)
     driver.get(live_server.url + reverse("review_list"))
@@ -71,6 +93,7 @@ def test_admin_filters_background_tasks(
 
     rows = (By.CSS_SELECTOR, "#content tbody tr")
     assert len(wait.until(ec.visibility_of_all_elements_located(rows))) == 3
+    assert driver.find_element(By.ID, "result-count").text == "Showing 3 of 3"
     assert save_screenshot(driver, "task-monitoring-admin-list").is_file()
 
     task_input = (By.CSS_SELECTOR, "#content input[role='combobox']")
@@ -90,15 +113,17 @@ def test_admin_filters_background_tasks(
         )
     )
 
-    Select(driver.find_element(By.NAME, "status")).select_by_value(
-        TaskResultStatus.READY
-    )
+    status = Select(driver.find_element(By.NAME, "status"))
+    assert status.is_multiple
+    status.select_by_value(TaskResultStatus.READY)
+    status.select_by_value(TaskResultStatus.FAILED)
     driver.find_element(
         By.CSS_SELECTOR, "#content button[type='submit']"
     ).click()
     filtered = wait.until(ec.visibility_of_all_elements_located(rows))
     assert len(filtered) == 1
     assert filtered[0].find_element(By.TAG_NAME, "th").text == SHORT_SCREENING
+    assert driver.find_element(By.ID, "result-count").text == "Showing 1 of 1"
     assert save_screenshot(driver, "task-monitoring-admin-filtered").is_file()
 
     filtered[0].find_element(By.TAG_NAME, "a").click()
@@ -185,6 +210,9 @@ def test_admin_pages_through_filtered_tasks(
         )
         controls = driver.find_element(*pagination)
         assert "Page 1 of 3" in controls.text
+        assert (
+            driver.find_element(By.ID, "result-count").text == "Showing 1 of 3"
+        )
         assert save_screenshot(driver, "task-monitoring-page-1").is_file()
 
         controls.find_element(By.LINK_TEXT, "Next").click()
@@ -211,3 +239,88 @@ def test_admin_pages_through_filtered_tasks(
         )
     finally:
         set_viewport(driver)
+
+
+def test_admin_monitors_workflows(
+    live_server, driver, admin_user, force_login, save_screenshot
+):
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.support.ui import Select
+
+    bulk = BulkWorkflowRequestFactory(
+        phase=BulkWorkflowRequest.Phase.L2, requested_by=admin_user
+    )
+    BulkWorkflowRequestFactory(
+        review=bulk.review,
+        phase=BulkWorkflowRequest.Phase.L1,
+        status=WorkflowStatus.COMPLETED,
+        finished_at=timezone.now(),
+    )
+    child = Phase2CitationWorkflowRequestFactory(
+        bulk_request=bulk,
+        citation__dataset__review=bulk.review,
+        citation__title="Example review citation",
+        requested_by=admin_user,
+        should_download_pdf=False,
+        status=WorkflowStatus.FAILED,
+        error="PDF processing failed.",
+        finished_at=timezone.now(),
+    )
+    Phase2CitationWorkflowRequestFactory(
+        citation__dataset=child.citation.dataset
+    )
+
+    force_login(admin_user)
+    driver.get(live_server.url + reverse("task_list"))
+    driver.find_element(By.LINK_TEXT, "Bulk workflows").click()
+    assert driver.find_element(By.ID, "result-count").text == "Showing 2 of 2"
+    assert save_screenshot(driver, "bulk-workflow-monitoring").is_file()
+
+    driver.find_element(By.CSS_SELECTOR, "#content summary").click()
+    Select(driver.find_element(By.NAME, "phase")).select_by_value("2")
+    driver.find_element(By.NAME, "review_id").send_keys(str(bulk.review_id))
+    driver.find_element(
+        By.CSS_SELECTOR, "#content button[type='submit']"
+    ).click()
+    assert driver.find_element(By.ID, "result-count").text == "Showing 1 of 1"
+    bulk_link = driver.find_element(By.CSS_SELECTOR, "#content tbody th a")
+    assert bulk_link.get_attribute("href") == live_server.url + reverse(
+        "phase2_bulk_workflow_status", args=[bulk.review_id, bulk.pk]
+    )
+    assert save_screenshot(
+        driver, "bulk-workflow-monitoring-filtered"
+    ).is_file()
+
+    driver.find_element(By.LINK_TEXT, "Phase 2 citation workflows").click()
+    assert driver.find_element(By.ID, "result-count").text == "Showing 2 of 2"
+    assert save_screenshot(driver, "citation-workflow-monitoring").is_file()
+
+    driver.find_element(By.CSS_SELECTOR, "#content summary").click()
+    driver.find_element(By.NAME, "bulk_request_id").send_keys(str(bulk.pk))
+    driver.find_element(By.NAME, "citation__title__icontains").send_keys(
+        "Example"
+    )
+    Select(
+        driver.find_element(By.NAME, "should_download_pdf")
+    ).select_by_value("false")
+    driver.find_element(
+        By.CSS_SELECTOR, "#content button[type='submit']"
+    ).click()
+    assert driver.find_element(By.ID, "result-count").text == "Showing 1 of 1"
+    row = driver.find_element(By.CSS_SELECTOR, "#content tbody tr")
+    assert "PDF processing failed." in row.text
+    links = {
+        link.get_attribute("href")
+        for link in row.find_elements(By.TAG_NAME, "a")
+    }
+    for path in (
+        reverse(
+            "phase2_citation_workflow_status", args=[bulk.review_id, child.pk]
+        ),
+        reverse("citation_detail", args=[bulk.review_id, child.citation_id]),
+        reverse("review_detail", args=[bulk.review_id]),
+    ):
+        assert live_server.url + path in links
+    assert save_screenshot(
+        driver, "citation-workflow-monitoring-filtered"
+    ).is_file()

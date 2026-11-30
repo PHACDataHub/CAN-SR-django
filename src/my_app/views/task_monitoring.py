@@ -52,10 +52,11 @@ class TaskFilterForm(FormControlMixin, SelectMixin, forms.Form):
             },
         ),
     )
-    status = forms.ChoiceField(
+    status = forms.MultipleChoiceField(
         label=tdt("Status"),
         required=False,
-        choices=[("", tdt("All statuses")), *TaskResultStatus.choices],
+        choices=TaskResultStatus.choices,
+        help_text=tdt("Leave blank to show all statuses."),
     )
     include_history = forms.BooleanField(
         label=tdt("Include tasks terminated more than 5 minutes ago"),
@@ -109,49 +110,24 @@ def format_elapsed(value):
     return str(value)
 
 
-class TaskListPage(BasePageTemplate):
-    def head_title(self):
-        return tdt("Background tasks")
+class MonitoringListPage(BasePageTemplate):
+    pagination_label = tdt("Result pages")
 
     def sort_header(self, field, label):
         sort = self.context["sort"]
         attrs = {"scope": "col"}
         next_sort = field
         if sort == field:
-            attrs["aria_sort"] = "ascending"
+            attrs["aria-sort"] = "ascending"
             next_sort = f"-{field}"
         elif sort == f"-{field}":
-            attrs["aria_sort"] = "descending"
+            attrs["aria-sort"] = "descending"
         return h.th(attrs)[
             h.a(
                 href=url_with_same_params(
                     self.request, sort=next_sort, page=None
                 )
             )[label]
-        ]
-
-    def task_row(self, task):
-        name = short_task_name(task.task_path)
-        if self.context["can_view_task_admin"]:
-            name = h.a(
-                href=reverse(
-                    "admin:django_tasks_database_dbtaskresult_change",
-                    args=[task.pk],
-                )
-            )[name]
-        return h.tr[
-            h.th(".text-break", scope="row")[name],
-            h.td[task.get_status_display()],
-            h.td[format_timestamp(task.enqueued_at)],
-            h.td[format_timestamp(task.started_at)],
-            h.td[format_timestamp(task.finished_at)],
-            h.td[format_elapsed(task.duration)],
-            h.td[format_elapsed(task.queue_to_start)],
-            h.td[
-                h.code(".text-break")[
-                    json.dumps(task.args_kwargs, ensure_ascii=False)
-                ]
-            ],
         ]
 
     def pagination(self):
@@ -173,7 +149,8 @@ class TaskListPage(BasePageTemplate):
                 ),
             )[tdt("Next")]
         return h.nav(
-            ".d-flex.gap-2.align-items-center", aria_label=tdt("Task pages")
+            ".d-flex.gap-2.align-items-center",
+            aria_label=self.pagination_label,
         )[
             tdt("Page {page} of {total}").format(
                 page=page.number, total=page.paginator.num_pages
@@ -183,43 +160,95 @@ class TaskListPage(BasePageTemplate):
         ]
 
     def content(self):
-        tasks = list(self.context["object_list"])
-        table = h.p[tdt("No tasks match these filters.")]
-        if tasks:
-            table = h.div(".table-responsive.mt-3")[
-                h.table(".table.table-striped")[
-                    h.thead[
-                        h.tr[
-                            [
-                                self.sort_header(*column)
-                                for column in TASK_COLUMNS.items()
-                            ],
-                            h.th(scope="col")[tdt("JSON arguments")],
-                        ]
-                    ],
-                    h.tbody[[self.task_row(task) for task in tasks]],
-                ]
-            ]
+        page = self.context["page_obj"]
         return [
             h.h1[self.head_title()],
+            self.introduction(),
+            self.filters(),
+            h.p(".mt-3", id="result-count")[
+                tdt("Showing {shown} of {total}").format(
+                    shown=len(page), total=page.paginator.count
+                )
+            ],
+            self.table(page) if page else h.p[self.empty_message],
+            self.pagination() if self.context["is_paginated"] else None,
+        ]
+
+    def filters(self):
+        return h.form(method="get")[
+            GenericForm(self.context["filter_form"], include_csrf=False),
+            h.input(type="hidden", name="sort", value=self.context["sort"]),
+            h.button(".btn.btn-primary.me-2", type="submit")[
+                tdt("Apply filters")
+            ],
+            h.a(href=self.request.path)[tdt("Reset")],
+        ]
+
+    def table(self, page):
+        return h.div(".table-responsive")[
+            h.table(".table.table-striped")[
+                h.thead[h.tr[self.headers()]],
+                h.tbody[[self.table_row(record) for record in page]],
+            ]
+        ]
+
+
+def WorkflowMonitoringLinks():
+    return h.p[
+        h.a(href=reverse("bulk_workflow_list"))[tdt("Bulk workflows")],
+        " · ",
+        h.a(href=reverse("citation_workflow_list"))[
+            tdt("Phase 2 citation workflows")
+        ],
+    ]
+
+
+class TaskListPage(MonitoringListPage):
+    pagination_label = tdt("Task pages")
+    empty_message = tdt("No tasks match these filters.")
+
+    def head_title(self):
+        return tdt("Background tasks")
+
+    def introduction(self):
+        return [
             h.p[h.a(href=reverse("task_summary"))[tdt("Task summary")]],
+            WorkflowMonitoringLinks(),
             h.p[
                 tdt(
                     "Shows queued and running tasks and tasks that ended in the last 5 minutes."
                 )
             ],
-            h.form(method="get")[
-                GenericForm(self.context["filter_form"], include_csrf=False),
-                h.input(
-                    type="hidden", name="sort", value=self.context["sort"]
-                ),
-                h.button(".btn.btn-primary.me-2", type="submit")[
-                    tdt("Apply filters")
-                ],
-                h.a(href=reverse("task_list"))[tdt("Reset")],
+        ]
+
+    def headers(self):
+        return [
+            [self.sort_header(*column) for column in TASK_COLUMNS.items()],
+            h.th(scope="col")[tdt("JSON arguments")],
+        ]
+
+    def table_row(self, task):
+        name = short_task_name(task.task_path)
+        if self.context["can_view_task_admin"]:
+            name = h.a(
+                href=reverse(
+                    "admin:django_tasks_database_dbtaskresult_change",
+                    args=[task.pk],
+                )
+            )[name]
+        return h.tr[
+            h.th(".text-break", scope="row")[name],
+            h.td[task.get_status_display()],
+            h.td[format_timestamp(task.enqueued_at)],
+            h.td[format_timestamp(task.started_at)],
+            h.td[format_timestamp(task.finished_at)],
+            h.td[format_elapsed(task.duration)],
+            h.td[format_elapsed(task.queue_to_start)],
+            h.td[
+                h.code(".text-break")[
+                    json.dumps(task.args_kwargs, ensure_ascii=False)
+                ]
             ],
-            table,
-            self.pagination() if self.context["is_paginated"] else None,
         ]
 
 
@@ -247,11 +276,11 @@ class TaskListView(MustPassRuleMixin, HtpyTemplateMixin, ListView):
         tasks = current_tasks()
         if filters.get("include_history"):
             tasks = DBTaskResult.objects.all()
-        task_names = [name for name in filters["task_name"] if name]
+        task_names = [name for name in filters.get("task_name", []) if name]
         if task_names:
             tasks = tasks.filter(task_path__in=task_names)
         if status := filters.get("status"):
-            tasks = tasks.filter(status=status)
+            tasks = tasks.filter(status__in=status)
         if queued_after := filters.get("queued_after"):
             tasks = tasks.filter(enqueued_at__gte=queued_after)
         if queued_before := filters.get("queued_before"):
