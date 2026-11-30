@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -7,6 +9,11 @@ from bs4 import BeautifulSoup
 from django_tasks_db.compat import TaskResultStatus
 from django_tasks_db.models import DBTaskResult, get_date_max
 from freezegun import freeze_time
+
+from my_app.model_factories import (
+    BulkWorkflowRequestFactory,
+    Phase2CitationWorkflowRequestFactory,
+)
 
 
 def create_task(
@@ -101,14 +108,19 @@ def test_task_list_sorts_and_preserves_filters_across_pages(
 
     monkeypatch.setattr(TaskListView, "paginate_by", 1)
     create_task("tasks.first")
-    create_task("tasks.last")
-    create_task("tasks.middle")
+    create_task("tasks.last", TaskResultStatus.FAILED, 1)
+    create_task("tasks.middle", TaskResultStatus.SUCCESSFUL, 1)
     response = admin_client.get(
         reverse("task_list"),
-        {"sort": "-task_path", "task_name": ["tasks.first", "tasks.last"]},
+        {
+            "sort": "-task_path",
+            "task_name": ["tasks.first", "tasks.last", "tasks.middle"],
+            "status": [TaskResultStatus.READY, TaskResultStatus.FAILED],
+        },
     )
     soup = BeautifulSoup(response.content, "html.parser")
     assert soup.select_one("tbody th").get_text() == "tasks.last"
+    assert soup.select_one("#result-count").get_text() == "Showing 1 of 2"
 
     next_url = soup.find("a", string="Next")["href"]
     next_response = admin_client.get(next_url)
@@ -159,3 +171,44 @@ def test_task_list_filters_by_queued_datetime_and_queue_to_completion(
     assert [row.get_text() for row in soup.select("tbody th")] == [
         "tasks.match"
     ]
+
+
+def test_workflow_lists_require_admin_access(vanilla_client, admin_client):
+    for url in (
+        reverse("bulk_workflow_list"),
+        reverse("citation_workflow_list"),
+    ):
+        assert vanilla_client.get(url).status_code == 403
+        response = admin_client.get(url)
+        assert response.status_code == 200
+        assert b"Showing 0 of 0" in response.content
+
+
+def test_workflow_lists_load_related_rows_in_constant_queries(
+    admin_client, admin_user
+):
+    def create_workflow_rows():
+        bulk = BulkWorkflowRequestFactory(requested_by=admin_user)
+        Phase2CitationWorkflowRequestFactory(
+            bulk_request=bulk,
+            citation__dataset__review=bulk.review,
+            requested_by=admin_user,
+        )
+
+    def capture_list_queries(url, expected_rows):
+        with CaptureQueriesContext(connection) as queries:
+            response = admin_client.get(url)
+        assert response.status_code == 200
+        soup = BeautifulSoup(response.content, "html.parser")
+        assert len(soup.select("tbody tr")) == expected_rows
+        return len(queries)
+
+    urls = [reverse("bulk_workflow_list"), reverse("citation_workflow_list")]
+    create_workflow_rows()
+    single_row_counts = [capture_list_queries(url, 1) for url in urls]
+
+    for _ in range(4):
+        create_workflow_rows()
+
+    for url, single_row_count in zip(urls, single_row_counts, strict=True):
+        assert capture_list_queries(url, 5) == single_row_count, url

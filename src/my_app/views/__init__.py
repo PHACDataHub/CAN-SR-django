@@ -16,4 +16,5 @@ from . import (
     task_cancellation,
     task_monitoring,
     user_management,
+    workflow_monitoring,
 )

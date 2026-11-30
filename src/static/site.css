@@ -261,3 +261,9 @@ table.table--framework-table .table-cell-content {
 .question-panel > details > summary {
     margin-bottom: 0.75rem;
 }
+
+.workflow-error {
+    min-width: 7rem;
+    max-width: 24rem;
+    overflow-wrap: anywhere;
+}

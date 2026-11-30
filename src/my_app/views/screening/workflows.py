@@ -28,7 +28,20 @@ from shortcuts import reverse, tdt
 
 
 class BulkWorkflowForm(StandardFormMixin, forms.Form):
-    pass
+    start = forms.IntegerField(
+        label=tdt("Start position"),
+        min_value=1,
+        max_value=2**63 - 1,
+        initial=1,
+        required=False,
+    )
+    end = forms.IntegerField(
+        label=tdt("End position"),
+        min_value=1,
+        max_value=2**63 - 1,
+        initial=MAX_BULK_CITATIONS,
+        required=False,
+    )
 
 
 class WorkflowTemplate(BasePageTemplate):
@@ -41,29 +54,33 @@ class WorkflowTemplate(BasePageTemplate):
                 h.ul[(h.li[error] for error in form.non_field_errors())]
             ]
         if phase == BulkWorkflowRequest.Phase.L1:
-            description = tdt(
-                "Run L1 screening for the first {limit} citations in this review. Citations are selected in ascending ID order. List filters do not change this selection."
-            )
+            description = tdt("Run L1 screening for citations in this review.")
             details = tdt(
                 "Each question runs initial screening followed by critical screening. Previous L1 screening results are replaced."
             )
         elif phase == BulkWorkflowRequest.Phase.PARAMETERS:
             description = tdt(
-                "Run parameter extraction for the first {limit} citations whose L2 overall status is included. Citations are selected in ascending ID order. List filters do not change this selection."
+                "Run parameter extraction for citations whose L2 overall status is included."
             )
             details = tdt(
                 "Text and figure extraction must already be complete. One extraction runs per citation and parameter, without critical screening. Previous parameter results are replaced."
             )
         else:
             description = tdt(
-                "Run phase 2 for the first {limit} citations whose L1 overall status is included. Citations are selected in ascending ID order. List filters do not change this selection."
+                "Run phase 2 for citations whose L1 overall status is included."
             )
             details = tdt(
                 "Processes run in order: download missing PDFs, process PDFs, then L2 screening. Existing PDF extraction results are reused. L2 screening replaces previous screening results."
             )
-        description = description.format(limit=MAX_BULK_CITATIONS)
         citation = self.context.get("citation")
-        if citation is not None:
+        range_help = None
+        if citation is None:
+            range_help = h.p[
+                tdt(
+                    "Positions start at 1 in the eligible citation list, sorted by ascending ID. Both endpoints are included. Choose up to {limit} citations. List filters do not affect the range."
+                ).format(limit=MAX_BULK_CITATIONS)
+            ]
+        else:
             description = citation.display_title
         title = tdt("{phase} workflow").format(phase=phase.label)
         return h.div(".container")[
@@ -72,6 +89,7 @@ class WorkflowTemplate(BasePageTemplate):
             ],
             h.h1[title],
             h.p[description],
+            range_help,
             h.p[details],
             h.form(method="post")[
                 errors,
@@ -102,7 +120,7 @@ class WorkflowLaunchView(MustAccessReviewMixin, HtpyTemplateMixin, FormView):
 class BulkResultsWorkflowView(WorkflowLaunchView):
     def queue(self, options):
         return QueueBulkResultsService(
-            self.review, self.phase, requested_by=self.request.user
+            self.review, self.phase, requested_by=self.request.user, **options
         ).perform()
 
 
