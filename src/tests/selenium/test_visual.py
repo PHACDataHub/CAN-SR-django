@@ -13,4 +13,6 @@ def test_login_page_visual(live_server, driver, assert_screenshot_matches):
     assert driver.find_element(
         "css selector", "#login-container form"
     ).is_displayed()
-    assert_screenshot_matches(driver, baseline_name="login-page", threshold=0.015)
+    assert_screenshot_matches(
+        driver, baseline_name="login-page", threshold=0.015
+    )
