@@ -12,6 +12,7 @@ from my_app.services.phase2_workflow import (
     QueueCitationWorkflowService,
 )
 from my_app.views.screening.workflows import (
+    BulkWorkflowForm,
     BulkWorkflowStatusView,
     WorkflowLaunchView,
     WorkflowStatusTemplate,
@@ -50,11 +51,22 @@ class Phase2WorkflowForm(StandardFormMixin, forms.Form):
 
     def clean(self):
         data = super().clean()
-        if not any(data.values()):
+        if not any(
+            data[name]
+            for name in (
+                "should_download_pdf",
+                "should_process_pdf",
+                "should_run_l2",
+            )
+        ):
             raise forms.ValidationError(
                 tdt("Select at least one phase 2 process.")
             )
         return data
+
+
+class BulkPhase2WorkflowForm(Phase2WorkflowForm, BulkWorkflowForm):
+    pass
 
 
 class Phase2WorkflowView(WorkflowLaunchView):
@@ -64,6 +76,8 @@ class Phase2WorkflowView(WorkflowLaunchView):
 
 @route("/reviews/<int:review_id>/phase-2/", name="phase2_bulk_workflow")
 class BulkPhase2WorkflowView(Phase2WorkflowView):
+    form_class = BulkPhase2WorkflowForm
+
     def queue(self, options):
         return QueueBulkWorkflowService(
             self.review, requested_by=self.request.user, **options

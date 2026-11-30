@@ -113,11 +113,18 @@ def test_pending_bulk_is_shown_as_form_error(phase, vanilla_client):
 
 
 @pytest.mark.parametrize("phase", [1, 2, 3])
-def test_bulk_launch_selects_first_100_eligible_citations(
-    phase, vanilla_client
+@pytest.mark.parametrize(
+    ("positions", "expected_slice"),
+    [
+        ({}, slice(100)),
+        ({"start": 101, "end": 102}, slice(100, 102)),
+    ],
+)
+def test_bulk_launch_selects_eligible_citations_by_position(
+    phase, positions, expected_slice, vanilla_client
 ):
     context_phase = 1 if phase == 2 else phase
-    review, citations, question, _ = bulk_context(context_phase, count=102)
+    review, citations, question, _ = bulk_context(context_phase, count=103)
     eligible = citations
     url = launch_url(phase, review)
     options = {}
@@ -140,22 +147,23 @@ def test_bulk_launch_selects_first_100_eligible_citations(
         eligible = citations[1:]
         L2HumanAnswer.objects.filter(citation=citations[0]).delete()
 
+    expected_citations = eligible[expected_slice]
     with patch_rules(can_access_review=True):
-        response = vanilla_client.post(url, options)
+        response = vanilla_client.post(url, {**options, **positions})
 
     assert response.status_code == 302
     bulk = BulkWorkflowRequest.objects.get(review=review, phase=phase)
     if phase == 1:
         results = bulk.l1_results
-        assert results.count() == 600
+        assert results.count() == 6 * len(expected_citations)
     elif phase == 2:
         results = bulk.citation_requests
-        assert results.count() == 100
+        assert results.count() == len(expected_citations)
     else:
         results = bulk.parameter_results
-        assert results.count() == 100
+        assert results.count() == len(expected_citations)
     assert set(results.values_list("citation_id", flat=True)) == {
-        citation.pk for citation in eligible[:100]
+        citation.pk for citation in expected_citations
     }
 
 
@@ -210,3 +218,33 @@ def test_status_groups_questions_by_citation_and_waits_for_critical(
         assert ": Completed" in response.content.decode()
     else:
         assert ": Completed" in body
+
+
+@pytest.mark.parametrize(
+    ("positions", "error"),
+    [
+        ({"start": 2}, b"Enter both citation positions"),
+        ({"start": 2, "end": 1}, b"no greater than the end position"),
+        ({"start": 2, "end": 102}, b"at most 100 citations"),
+        ({"start": 0, "end": 1}, b"greater than or equal to 1"),
+    ],
+)
+def test_bulk_launch_rejects_invalid_ranges(positions, error, vanilla_client):
+    review, _, _, _ = bulk_context(1)
+    with patch_rules(can_access_review=True):
+        response = vanilla_client.post(launch_url(1, review), positions)
+
+    assert response.status_code == 200
+    assert error in response.content
+    assert not BulkWorkflowRequest.objects.exists()
+
+
+def test_bulk_phase2_range_does_not_count_as_selected_process(vanilla_client):
+    review, _, _, _ = bulk_context(1)
+    url = reverse("phase2_bulk_workflow", args=[review.pk])
+    with patch_rules(can_access_review=True):
+        response = vanilla_client.post(url, {"start": 1, "end": 1})
+
+    assert response.status_code == 200
+    assert b"Select at least one phase 2 process" in response.content
+    assert not BulkWorkflowRequest.objects.exists()

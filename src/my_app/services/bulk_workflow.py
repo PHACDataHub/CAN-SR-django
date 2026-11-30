@@ -32,6 +32,26 @@ CHECK_INTERVAL = timedelta(seconds=5)
 MAX_BULK_CITATIONS = 100
 
 
+def select_bulk_citations(citations, start, end):
+    if start is None and end is None:
+        start, end = 1, MAX_BULK_CITATIONS
+    if start is None or end is None:
+        raise MissingPreconditionError(tdt("Enter both citation positions."))
+    if not 1 <= start <= end:
+        raise MissingPreconditionError(
+            tdt(
+                "The start position must be positive and no greater than the end position."
+            )
+        )
+    if end - start + 1 > MAX_BULK_CITATIONS:
+        raise MissingPreconditionError(
+            tdt("Choose a range of at most {limit} citations.").format(
+                limit=MAX_BULK_CITATIONS
+            )
+        )
+    return list(citations.order_by("pk").select_for_update()[start - 1 : end])
+
+
 def bulk_checker_task(bulk, *, run_after=None):
     from my_app.tasks.bulk_workflow import check_bulk_workflow
 
@@ -103,10 +123,14 @@ def parameter_status(results):
 class QueueBulkResultsService:
     """Queue the independent citation/question or citation/parameter work for phases 1/3."""
 
-    def __init__(self, review, phase, *, requested_by=None):
+    def __init__(
+        self, review, phase, *, requested_by=None, start=None, end=None
+    ):
         self.review = review
         self.phase = phase
         self.requested_by = requested_by
+        self.start = start
+        self.end = end
 
     def perform(self):
         if self.phase not in (
@@ -154,11 +178,7 @@ class QueueBulkResultsService:
                         )
                     )
                 service = EnqueueParameterExtractionService
-            rows = list(
-                citations.order_by("pk").select_for_update()[
-                    :MAX_BULK_CITATIONS
-                ]
-            )
+            rows = select_bulk_citations(citations, self.start, self.end)
             bulk = BulkWorkflowRequest.objects.create(
                 review=self.review,
                 phase=self.phase,

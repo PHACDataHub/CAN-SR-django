@@ -20,11 +20,11 @@ from my_app.models import (
     WorkflowStatus,
 )
 from my_app.services.bulk_workflow import (
-    MAX_BULK_CITATIONS,
     bulk_checker_task,
     check_bulk_available,
     finish_request,
     screening_status,
+    select_bulk_citations,
 )
 from my_app.services.doi_pdf_service import DoiPdfError, QueueDoiPdfService
 from my_app.services.l2_screening import EnqueueL2ScreeningService
@@ -135,12 +135,16 @@ class QueueBulkWorkflowService:
         review,
         *,
         requested_by=None,
+        start=None,
+        end=None,
         should_download_pdf=True,
         should_process_pdf=True,
         should_run_l2=True,
     ):
         self.review = review
         self.requested_by = requested_by
+        self.start = start
+        self.end = end
         self.options = {
             "should_download_pdf": should_download_pdf,
             "should_process_pdf": should_process_pdf,
@@ -154,12 +158,12 @@ class QueueBulkWorkflowService:
         with transaction.atomic():
             check_bulk_available(self.review, BulkWorkflowRequest.Phase.L2)
             # Serialize batch membership against citation-scoped requests too.
-            citations = list(
+            citations = select_bulk_citations(
                 Citation.objects.filter(dataset__review=self.review)
                 .add_l1_overall_status()
-                .filter(l1_overall_status=CitationStatus.In)
-                .order_by("pk")
-                .select_for_update()[:MAX_BULK_CITATIONS]
+                .filter(l1_overall_status=CitationStatus.In),
+                self.start,
+                self.end,
             )
             screening_questions(self.review.pk, self.options["should_run_l2"])
             if Phase2CitationWorkflowRequest.objects.filter(
