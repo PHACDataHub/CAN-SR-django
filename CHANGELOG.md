@@ -5,6 +5,14 @@ skip the technical section; it records maintenance and development work.
 
 See our [user-facing-issues](https://github.com/PHACDataHub/CAN-SR-django/issues?q=is%3Aissue+state%3Aopen+label%3Auser-facing) for a list of open user-facing features and bugs that we're already aware of. 
 
+## [3.3.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v3.2.0...v3.3.0) (2026-12-01)
+
+
+### User-facing changes
+
+* add concurrent workers ([#99](https://github.com/PHACDataHub/CAN-SR-django/issues/99)) ([e4fc246](https://github.com/PHACDataHub/CAN-SR-django/commit/e4fc246c3a6691f008f4d308fb694bd2ddfb86cc))
+* enqueue tasks by citation then question, closer to depth-first ([#100](https://github.com/PHACDataHub/CAN-SR-django/issues/100)) ([ddc02df](https://github.com/PHACDataHub/CAN-SR-django/commit/ddc02df563c6ef0694863095973c964cedcd606f))
+
 ## [3.2.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v3.1.0...v3.2.0) (2026-11-30)
 
 
