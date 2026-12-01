@@ -46,10 +46,9 @@ class EnqueueParameterExtractionService:
         self.bulk_request = bulk_request
 
     def perform(self):
+        requested_ids = list(dict.fromkeys(row.pk for row in self.rows))
         citations = list(
-            Citation.objects.filter(
-                pk__in=[row.pk for row in self.rows]
-            ).select_related(
+            Citation.objects.filter(pk__in=requested_ids).select_related(
                 "document__text_extraction_result",
                 "document__figure_extraction_result",
             )
@@ -57,7 +56,8 @@ class EnqueueParameterExtractionService:
         for citation in citations:
             get_text_extraction_result_for_citation(citation)
             get_figure_extraction_result_for_citation(citation)
-        citation_ids = {citation.pk for citation in citations}
+        existing_ids = {citation.pk for citation in citations}
+        citation_ids = [pk for pk in requested_ids if pk in existing_ids]
         models_by_review = {
             review_id: get_model_for_review(review_id)
             for review_id in {
@@ -91,8 +91,8 @@ class EnqueueParameterExtractionService:
                         status=ScreeningResultStatus.PENDING,
                         bulk_request=self.bulk_request,
                     )
-                    for question in self.questions
                     for citation_id in citation_ids
+                    for question in self.questions
                     if (citation_id, question.pk) not in existing_pairs
                 ]
             )

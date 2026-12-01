@@ -44,7 +44,7 @@ class EnqueueL1ScreeningService:
         self.bulk_request = bulk_request
 
     def perform(self):
-        citation_ids = {row.pk for row in self.rows}
+        citation_ids = list(dict.fromkeys(row.pk for row in self.rows))
         models_by_review = {
             review_id: get_model_for_review(review_id)
             for review_id in {
@@ -78,8 +78,8 @@ class EnqueueL1ScreeningService:
                         status=ScreeningResultStatus.PENDING,
                         bulk_request=self.bulk_request,
                     )
-                    for question in self.questions
                     for citation_id in citation_ids
+                    for question in self.questions
                     if (citation_id, question.pk) not in existing_pairs
                 ]
             )

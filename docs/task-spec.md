@@ -114,6 +114,7 @@ All three use `BulkWorkflowRequest`. Its fields are `id`, `review`, `phase` (1/2
 
 Bulk-layer behavior:
 
+- L1 screening and parameter extraction enqueue all new initial tasks for each citation before moving to the next citation, following the selected citation order.
 - Each bulk workflow selects an inclusive range of up to 100 positions from the phase’s eligible citations in ascending citation ID order, regardless of frontend list filters. Positions are 1-based and default to 1–100. The queued child records capture the selected citations. Users review results and make inclusion/exclusion decisions between phases; finishing one bulk phase does not automatically start another.
 - Only one pending bulk request per review/phase is allowed. Different phases may run independently. Phase 2 also permits only one pending workflow per citation, including requests started individually; a conflicting bulk submission is rejected atomically.
 - Selected screening/extraction steps require their questions/options or parameters to be configured. Phase 3 also validates completed text and figure extraction for every selected citation before replacing any results.
