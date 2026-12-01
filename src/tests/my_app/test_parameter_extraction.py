@@ -93,6 +93,37 @@ def _build_parameter_extraction_context(
     return review, dataset, citation, text_extraction_result, parameter
 
 
+def test_parameter_extraction_enqueues_all_parameters_per_citation(
+    django_capture_on_commit_callbacks,
+):
+    review, dataset, first, _, parameter = (
+        _build_parameter_extraction_context()
+    )
+    second = CitationFactory(dataset=dataset, document=first.document)
+    parameters = [parameter, ParameterFactory(review=review)]
+
+    with (
+        patch(
+            "my_app.tasks.parameter_extraction.process_parameter_extraction_task"
+        ) as task,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        results = EnqueueParameterExtractionService(
+            rows=[second, first, second], questions=parameters
+        ).perform()
+
+    assert [
+        (result.citation_id, result.question_id) for result in results
+    ] == [
+        (citation.pk, parameter.pk)
+        for citation in [second, first]
+        for parameter in parameters
+    ]
+    assert [
+        call.kwargs["result_id"] for call in task.enqueue.call_args_list
+    ] == [result.pk for result in results]
+
+
 def test_deferred_parameter_extraction_service_enqueues_created_results(
     django_capture_on_commit_callbacks,
 ):

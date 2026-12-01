@@ -27,6 +27,36 @@ from my_app.services.l1_screening import (
 pytestmark = [pytest.mark.backend, pytest.mark.l1_screening]
 
 
+def test_l1_screening_enqueues_all_questions_per_citation(
+    django_capture_on_commit_callbacks,
+):
+    dataset = CitationDatasetFactory()
+    first = CitationFactory(dataset=dataset)
+    second = CitationFactory(dataset=dataset)
+    questions = L1ScreeningQuestionFactory.create_batch(
+        2, review=dataset.review
+    )
+
+    with (
+        patch("my_app.tasks.l1_screening.process_l1_screening_task") as task,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        results = EnqueueL1ScreeningService(
+            rows=[second, first, second], questions=questions
+        ).perform()
+
+    assert [
+        (result.citation_id, result.question_id) for result in results
+    ] == [
+        (citation.pk, question.pk)
+        for citation in [second, first]
+        for question in questions
+    ]
+    assert [
+        call.kwargs["result_id"] for call in task.enqueue.call_args_list
+    ] == [result.pk for result in results]
+
+
 def test_deferred_l1_screening_service_enqueues_created_results(
     django_capture_on_commit_callbacks,
 ):
