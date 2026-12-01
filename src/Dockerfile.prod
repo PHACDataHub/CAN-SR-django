@@ -45,7 +45,7 @@ COPY --chown=app567:app src/ $APP_HOME
 COPY --chown=app567:app version.txt /can-sr/version.txt
 COPY src/sshd_config /etc/ssh/sshd_config
 
-RUN chmod 0755 entrypoint.prod.sh \
+RUN chmod 0755 entrypoint.prod.sh run_workers.sh \
     && mkdir -p staticfiles media \
     && chown -R app567:app staticfiles media \
     && SECRET_KEY=build-only-secret \
