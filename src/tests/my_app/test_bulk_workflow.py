@@ -3,11 +3,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.db import IntegrityError, transaction
+from django.urls import reverse
 from django.utils import timezone
 
 import pytest
 from django_tasks_db.models import DBTaskResult
 from freezegun import freeze_time
+from phac_aspc.rules import patch_rules
 
 from proj.util import MissingPreconditionError
 
@@ -25,6 +27,9 @@ from my_app.models import (
     L1CriticalScreeningResult,
     L1ScreeningResult,
     ParameterExtractionResult,
+    Phase1TaskLink,
+    Phase3TaskLink,
+    ScreeningStep,
 )
 from my_app.services.bulk_workflow import (
     QueueBulkResultsService,
@@ -326,11 +331,27 @@ def test_database_worker_completes_bulk(
         )
         assert list(initial_tasks.values_list("priority", flat=True)) == [0, 0]
         assert len(critical_tasks) == 2
+        assert set(
+            bulk.phase1_task_links.filter(
+                step=ScreeningStep.INITIAL
+            ).values_list("task_id", flat=True)
+        ) == {task.pk for task in initial_tasks}
+        assert set(
+            bulk.phase1_task_links.filter(
+                step=ScreeningStep.CRITICAL
+            ).values_list("task_id", flat=True)
+        ) == {task.pk for task in critical_tasks}
         assert all(task.priority > 0 for task in critical_tasks)
         assert l1.call_count == review_task.call_count == 2
         assert parameters.call_count == 0
     else:
         assert parameters.call_count == 2
+        assert (
+            bulk.phase3_task_links.filter(
+                task__task_path__endswith=".process_parameter_extraction_task"
+            ).count()
+            == 2
+        )
         assert l1.call_count == review_task.call_count == 0
         assert not L1CriticalScreeningResult.objects.exists()
 
@@ -360,3 +381,64 @@ def test_previous_phase2_bulk_task_entrypoint_still_runs(run_database_tasks):
     bulk.refresh_from_db()
     assert bulk.phase == 2
     assert bulk.status == "completed"
+
+
+@pytest.mark.parametrize(
+    "phase, route, status_route, link_model, planned_count",
+    [
+        (
+            1,
+            "l1_citation_process_screening",
+            "phase1_bulk_workflow_status",
+            Phase1TaskLink,
+            2,
+        ),
+        (
+            3,
+            "parameter_extraction_citation_process_extraction",
+            "phase3_bulk_workflow_status",
+            Phase3TaskLink,
+            1,
+        ),
+    ],
+)
+def test_single_citation_launch_tracks_workflow_and_task_links(
+    phase,
+    route,
+    status_route,
+    link_model,
+    planned_count,
+    vanilla_client,
+    vanilla_user,
+    django_capture_on_commit_callbacks,
+):
+    review, citations, _, _ = bulk_context(phase)
+    first, second = citations
+
+    def launch(citation):
+        return vanilla_client.post(
+            reverse(route, args=[review.pk, citation.pk])
+        )
+
+    with patch_rules(can_access_review=True):
+        with django_capture_on_commit_callbacks(execute=True):
+            response = launch(first)
+            run = BulkWorkflowRequest.objects.get(citation=first, phase=phase)
+            assert (
+                link_model.objects.filter(bulk_request=run, task=None).count()
+                == planned_count
+            )
+            assert launch(first).status_code == 409
+            assert launch(second).status_code == 200
+        status_response = vanilla_client.get(
+            reverse(status_route, args=[review.pk, run.pk])
+        )
+
+    assert response.status_code == status_response.status_code == 200
+    assert b"Background task links" in status_response.content
+    assert run.requested_by_id == vanilla_user.pk
+    links = link_model.objects.filter(bulk_request=run)
+    linked = links.get(task__isnull=False)
+    linked.task.delete()
+    assert links.count() == planned_count - 1
+    assert BulkWorkflowRequest.objects.filter(pk=run.pk).exists()

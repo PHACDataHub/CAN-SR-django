@@ -1,14 +1,21 @@
 from itertools import groupby
 
 from django import forms
+from django.db.models import Count
 from django.http import HttpResponseRedirect
+from django.tasks import TaskResultStatus
 from django.views.generic import DetailView, FormView
 
 import htpy as h
 
 from proj.util import MissingPreconditionError
 
-from my_app.models import BulkWorkflowRequest
+from my_app.models import (
+    BulkWorkflowRequest,
+    Phase2CitationWorkflowRequest,
+    Phase2TaskLink,
+    ScreeningStep,
+)
 from my_app.router import route
 from my_app.services.bulk_workflow import (
     MAX_BULK_CITATIONS,
@@ -144,6 +151,61 @@ class BulkPhase3WorkflowView(BulkResultsWorkflowView):
         )
 
 
+def WorkflowTaskCounts(workflow):
+    if isinstance(workflow, Phase2CitationWorkflowRequest):
+        links = workflow.task_links.all()
+        step_labels = dict(Phase2TaskLink.Step.choices)
+    elif workflow.phase == BulkWorkflowRequest.Phase.L1:
+        links = workflow.phase1_task_links.all()
+        step_labels = dict(ScreeningStep.choices)
+    elif workflow.phase == BulkWorkflowRequest.Phase.L2:
+        links = Phase2TaskLink.objects.filter(
+            workflow_request__bulk_request=workflow
+        )
+        step_labels = dict(Phase2TaskLink.Step.choices)
+    else:
+        links = workflow.phase3_task_links.all()
+        step_labels = {}
+
+    fields = ["task__status"]
+    if step_labels:
+        fields.append("step")
+    counts = list(
+        links.values(*fields).annotate(total=Count("pk")).order_by(*fields)
+    )
+    if not counts:
+        return None
+    status_labels = dict(TaskResultStatus.choices)
+    return h.table(".table")[
+        h.caption[tdt("Background task links")],
+        h.thead[
+            h.tr[
+                h.th(scope="col")[tdt("Step")],
+                h.th(scope="col")[tdt("Task status")],
+                h.th(scope="col")[tdt("Count")],
+            ]
+        ],
+        h.tbody[
+            [
+                h.tr[
+                    h.th(scope="row")[
+                        step_labels.get(
+                            count.get("step"), tdt("Parameter extraction")
+                        )
+                    ],
+                    h.td[
+                        status_labels.get(
+                            count["task__status"], tdt("No linked task")
+                        )
+                    ],
+                    h.td[str(count["total"])],
+                ]
+                for count in counts
+            ]
+        ],
+    ]
+
+
 class WorkflowStatusTemplate(BasePageTemplate):
     def members(self, workflow):
         if not isinstance(workflow, BulkWorkflowRequest):
@@ -203,7 +265,7 @@ class WorkflowStatusTemplate(BasePageTemplate):
         citation_title = None
         if isinstance(workflow, BulkWorkflowRequest):
             phase = BulkWorkflowRequest.Phase(workflow.phase)
-        else:
+        if workflow.citation_id:
             citation_title = h.p[workflow.citation.display_title]
         title = tdt("{phase} workflow status").format(phase=phase.label)
         return h.div(".container")[
@@ -217,6 +279,7 @@ class WorkflowStatusTemplate(BasePageTemplate):
             h.p[tdt("Requested at"), ": ", str(workflow.requested_at)],
             h.p[tdt("Finished at"), ": ", str(workflow.finished_at or "")],
             h.ul[self.members(workflow)],
+            WorkflowTaskCounts(workflow),
             h.a(".btn.btn-secondary", href=self.request.path)[
                 tdt("Refresh status")
             ],

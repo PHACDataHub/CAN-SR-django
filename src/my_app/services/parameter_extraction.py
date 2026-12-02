@@ -13,6 +13,7 @@ from my_app.models import (
     ScreeningResultStatus,
     TextExtractionResult,
 )
+from my_app.models.workflow import Phase3TaskLink
 from my_app.prompts.parameter_extraction_prompt import (
     UnexpectedLLMOutputError,
     get_parameter_extraction_results,
@@ -25,6 +26,7 @@ from my_app.services.service_util import (
 from my_app.services.task_cancellation import (
     current_cancellation_generation_id,
 )
+from my_app.services.workflow_task_links import attach_task
 from shortcuts import logger
 
 
@@ -96,25 +98,44 @@ class EnqueueParameterExtractionService:
                     if (citation_id, question.pk) not in existing_pairs
                 ]
             )
+            initial_links = {}
+            if self.bulk_request is not None:
+                links = Phase3TaskLink.objects.bulk_create(
+                    [
+                        Phase3TaskLink(
+                            bulk_request=self.bulk_request,
+                            citation_id=result.citation_id,
+                            parameter_id=result.question_id,
+                        )
+                        for result in results
+                    ]
+                )
+                initial_links = {
+                    (link.citation_id, link.parameter_id): link
+                    for link in links
+                }
             for result in results:
                 transaction.on_commit(
                     partial(
                         self.enqueue_task_for_result,
                         result.pk,
                         cancellation_generation_id,
+                        initial_links.get(
+                            (result.citation_id, result.question_id)
+                        ),
                     )
                 )
         return results
 
     def enqueue_task_for_result(
-        self, result_id: int, cancellation_generation_id: int
+        self, result_id: int, cancellation_generation_id: int, link=None
     ) -> None:
         from my_app.tasks.parameter_extraction import (
             process_parameter_extraction_task,
         )
 
         try:
-            process_parameter_extraction_task.enqueue(
+            task_result = process_parameter_extraction_task.enqueue(
                 result_id=result_id,
                 cancellation_generation_id=cancellation_generation_id,
             )
@@ -128,6 +149,8 @@ class EnqueueParameterExtractionService:
             logger.exception(
                 "Could not dispatch ParameterExtractionResult id=%s", result_id
             )
+        else:
+            attach_task(link, task_result)
 
 
 class ProcessParameterExtractionService:

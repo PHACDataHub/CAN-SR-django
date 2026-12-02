@@ -54,13 +54,29 @@ class BulkWorkflowRequest(WorkflowRequest):
         choices=Phase.choices, default=Phase.L2
     )
     review = models.ForeignKey("my_app.Review", on_delete=models.CASCADE)
+    citation = models.ForeignKey(
+        # only for single-citation runs, null for multi-citation (bulk) runs
+        "my_app.Citation",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+    )
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
                 fields=["review", "phase"],
-                condition=Q(status=WorkflowStatus.PENDING),
+                condition=Q(
+                    status=WorkflowStatus.PENDING, citation__isnull=True
+                ),
                 name="one_pending_bulk_workflow_per_phase",
+            ),
+            models.UniqueConstraint(
+                fields=["citation", "phase"],
+                condition=Q(
+                    status=WorkflowStatus.PENDING, citation__isnull=False
+                ),
+                name="one_pending_single_workflow_per_phase",
             ),
         ]
 
@@ -95,4 +111,99 @@ class Phase2CitationWorkflowRequest(WorkflowRequest):
                 condition=Q(status=WorkflowStatus.PENDING),
                 name="one_pending_workflow_per_citation",
             ),
+        ]
+
+
+class WorkflowTaskLink(models.Model):
+    task = models.ForeignKey(
+        "django_tasks_database.DBTaskResult",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+    )
+
+    class Meta:
+        abstract = True
+
+
+class ScreeningStep(models.TextChoices):
+    INITIAL = "initial", tdt("Initial screening")
+    CRITICAL = "critical", tdt("Critical screening")
+
+
+class Phase1TaskLink(WorkflowTaskLink):
+    bulk_request = models.ForeignKey(
+        BulkWorkflowRequest,
+        on_delete=models.CASCADE,
+        related_name="phase1_task_links",
+    )
+    citation = models.ForeignKey("my_app.Citation", on_delete=models.CASCADE)
+    question = models.ForeignKey(
+        "my_app.L1ScreeningQuestion", on_delete=models.CASCADE
+    )
+    step = models.CharField(max_length=20, choices=ScreeningStep.choices)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bulk_request", "citation", "question", "step"],
+                name="unique_phase1_workflow_step",
+            )
+        ]
+
+
+class Phase2TaskLink(WorkflowTaskLink):
+    class Step(models.TextChoices):
+        DOWNLOAD = "download", tdt("PDF download")
+        TEXT = "text", tdt("Text extraction")
+        FIGURES = "figures", tdt("Figure extraction")
+        INITIAL = ScreeningStep.INITIAL.value, ScreeningStep.INITIAL.label
+        CRITICAL = ScreeningStep.CRITICAL.value, ScreeningStep.CRITICAL.label
+
+    workflow_request = models.ForeignKey(
+        Phase2CitationWorkflowRequest,
+        on_delete=models.CASCADE,
+        related_name="task_links",
+    )
+    question = models.ForeignKey(
+        "my_app.L2ScreeningQuestion",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+    )
+    document = models.ForeignKey(
+        "my_app.Document", null=True, blank=True, on_delete=models.SET_NULL
+    )
+    step = models.CharField(max_length=20, choices=Step.choices)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workflow_request", "step", "question"],
+                condition=Q(question__isnull=False),
+                name="unique_phase2_screening_step",
+            ),
+            models.UniqueConstraint(
+                fields=["workflow_request", "step"],
+                condition=Q(question__isnull=True),
+                name="unique_phase2_pdf_step",
+            ),
+        ]
+
+
+class Phase3TaskLink(WorkflowTaskLink):
+    bulk_request = models.ForeignKey(
+        BulkWorkflowRequest,
+        on_delete=models.CASCADE,
+        related_name="phase3_task_links",
+    )
+    citation = models.ForeignKey("my_app.Citation", on_delete=models.CASCADE)
+    parameter = models.ForeignKey("my_app.Parameter", on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bulk_request", "citation", "parameter"],
+                name="unique_phase3_workflow_step",
+            )
         ]

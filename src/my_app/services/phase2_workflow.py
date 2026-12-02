@@ -19,6 +19,7 @@ from my_app.models import (
     TextExtractionResult,
     WorkflowStatus,
 )
+from my_app.models.workflow import Phase2TaskLink
 from my_app.services.bulk_workflow import (
     bulk_checker_task,
     check_bulk_available,
@@ -346,9 +347,13 @@ class CheckCitationWorkflowService:
 
     def start_pdf_download(self):
         workflow = self.workflow
+        link = Phase2TaskLink.objects.create(
+            workflow_request=workflow, step=Phase2TaskLink.Step.DOWNLOAD
+        )
         QueueDoiPdfService(
             self.citation,
             requesting_user=workflow.requested_by,
+            task_link=link,
             cancellation_generation_id=workflow.cancellation_generation_id,
         ).perform()
         workflow.current_process = self.Process.DOWNLOAD_PDF

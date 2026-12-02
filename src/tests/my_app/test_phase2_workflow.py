@@ -623,6 +623,16 @@ def test_full_download_processing_screening_pipeline_with_database_worker(
             task_path__endswith=".process_doi_pdf_request"
         )
         assert download_task.priority == 0
+        assert (
+            workflow.task_links.get(step="download").task_id
+            == download_task.pk
+        )
+        assert set(
+            workflow.task_links.exclude(step="download").values_list(
+                "step", flat=True
+            )
+        ) == {"text", "figures", "initial", "critical"}
+        assert not workflow.task_links.filter(task=None).exists()
         for task_name in (
             "process_text_extraction_result",
             "process_figure_extraction",

@@ -191,11 +191,22 @@ class WorkflowListPage(MonitoringListPage):
 
 class BulkWorkflowListPage(WorkflowListPage):
     title = tdt("Bulk workflows")
-    extra_columns = {"phase": tdt("Phase"), "review": tdt("Review")}
+    extra_columns = {
+        "phase": tdt("Phase"),
+        "review": tdt("Review"),
+        "citation": tdt("Citation"),
+    }
     id_link = staticmethod(bulk_workflow_link)
 
     def extra_cells(self, workflow):
-        return workflow.get_phase_display(), review_link(workflow.review)
+        citation = "—"
+        if workflow.citation_id:
+            citation = workflow.citation.display_title
+        return (
+            workflow.get_phase_display(),
+            review_link(workflow.review),
+            citation,
+        )
 
 
 class CitationWorkflowListPage(WorkflowListPage):
@@ -279,7 +290,7 @@ class BulkWorkflowListView(WorkflowListView):
     template_component = BulkWorkflowListPage
     form_class = BulkWorkflowFilterForm
     queryset = BulkWorkflowRequest.objects.select_related(
-        "review", "requested_by"
+        "review", "requested_by", "citation"
     )
 
 

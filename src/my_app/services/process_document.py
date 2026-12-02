@@ -9,9 +9,11 @@ from my_app.models import (
     Phase2CitationWorkflowRequest,
     TextExtractionResult,
 )
+from my_app.models.workflow import Phase2TaskLink
 from my_app.services.task_cancellation import (
     current_cancellation_generation_id,
 )
+from my_app.services.workflow_task_links import attach_task
 from shortcuts import logger
 
 
@@ -60,26 +62,51 @@ class QueueProcessDocumentService:
             figure_result, queue_figures = self.prepare_result(
                 FigureExtractionResult, document
             )
-            if queue_text:
-                transaction.on_commit(
-                    partial(
-                        self.enqueue,
-                        process_text_extraction_result,
-                        text_result,
-                        review_id,
-                        cancellation_generation_id,
+            extractions = (
+                (
+                    text_result,
+                    queue_text,
+                    process_text_extraction_result,
+                    Phase2TaskLink.Step.TEXT,
+                ),
+                (
+                    figure_result,
+                    queue_figures,
+                    process_figure_extraction,
+                    Phase2TaskLink.Step.FIGURES,
+                ),
+            )
+            for result, should_queue, task, step in extractions:
+                link = None
+                if self.workflow_request is not None:
+                    task_id = None
+                    if not should_queue and result.workflow_request_id:
+                        task_id = (
+                            Phase2TaskLink.objects.filter(
+                                workflow_request_id=result.workflow_request_id,
+                                document=document,
+                                step=step,
+                            )
+                            .values_list("task_id", flat=True)
+                            .first()
+                        )
+                    link = Phase2TaskLink.objects.create(
+                        workflow_request=self.workflow_request,
+                        document=document,
+                        step=step,
+                        task_id=task_id,
                     )
-                )
-            if queue_figures:
-                transaction.on_commit(
-                    partial(
-                        self.enqueue,
-                        process_figure_extraction,
-                        figure_result,
-                        review_id,
-                        cancellation_generation_id,
+                if should_queue:
+                    transaction.on_commit(
+                        partial(
+                            self.enqueue,
+                            task,
+                            result,
+                            review_id,
+                            cancellation_generation_id,
+                            link,
+                        )
                     )
-                )
         return text_result, figure_result
 
     def prepare_result[
@@ -104,11 +131,12 @@ class QueueProcessDocumentService:
         result: TextExtractionResult | FigureExtractionResult,
         review_id: int | None,
         cancellation_generation_id: int,
+        link=None,
     ) -> None:
         try:
             if self.task_priority:
                 task = task.using(priority=self.task_priority)
-            task.enqueue(
+            task_result = task.enqueue(
                 document_id=result.document_id,
                 review_id=review_id,
                 cancellation_generation_id=cancellation_generation_id,
@@ -118,3 +146,5 @@ class QueueProcessDocumentService:
             logger.exception(
                 "Could not dispatch %s id=%s", type(result).__name__, result.pk
             )
+        else:
+            attach_task(link, task_result)
