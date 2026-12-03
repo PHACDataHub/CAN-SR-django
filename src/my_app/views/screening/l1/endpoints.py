@@ -3,14 +3,17 @@ from django.views import View
 
 import htpy as h
 
+from proj.util import MissingPreconditionError
+
 from my_app.models import (
+    BulkWorkflowRequest,
     Citation,
     L1HumanAnswer,
     L1ScreeningQuestion,
     L1ScreeningResult,
 )
 from my_app.router import route
-from my_app.services.l1_screening import EnqueueL1ScreeningService
+from my_app.services.bulk_workflow import queue_single_citation_results
 from my_app.views.screening.human_answers import (
     HumanAnswerFormView,
     QuestionHumanAnswerViewMixin,
@@ -52,11 +55,16 @@ class ScreenL1RowView(MustAccessReviewMixin, View):
         )
 
     def post(self, request, *args, **kwargs):
-        EnqueueL1ScreeningService(
-            rows=[self.citation_row],
-            questions=self.screening_questions,
-            overwrite_existing=True,
-        ).perform()
+        try:
+            queue_single_citation_results(
+                self.citation_row,
+                self.review,
+                BulkWorkflowRequest.Phase.L1,
+                self.screening_questions,
+                requested_by=request.user,
+            )
+        except MissingPreconditionError as exc:
+            return HttpResponse(str(exc), status=409)
 
         # render multiple components at top level,
         # client uses this view in two context

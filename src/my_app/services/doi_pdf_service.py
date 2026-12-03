@@ -39,6 +39,7 @@ from my_app.models import (
 from my_app.services.task_cancellation import (
     current_cancellation_generation_id,
 )
+from my_app.services.workflow_task_links import attach_task
 from shortcuts import logger, tdt
 
 # Maximum distinct PDF download attempts per provider.
@@ -662,10 +663,12 @@ class QueueDoiPdfService:
         *,
         requesting_user=None,
         cancellation_generation_id: int | None = None,
+        task_link=None,
     ):
         self.citation = citation
         self.requesting_user = requesting_user
         self.cancellation_generation_id = cancellation_generation_id
+        self.task_link = task_link
 
     def perform(self):
         context = {"citation_id": self.citation.pk}
@@ -719,9 +722,15 @@ class QueueDoiPdfService:
                     cancellation_generation_id = (
                         current_cancellation_generation_id()
                     )
+                task_link_kwargs = {}
+                if self.task_link is not None:
+                    task_link_kwargs["task_link"] = self.task_link
                 transaction.on_commit(
                     lambda: self.enqueue(
-                        request_id, run_id, cancellation_generation_id
+                        request_id,
+                        run_id,
+                        cancellation_generation_id,
+                        **task_link_kwargs,
                     )
                 )
                 stage = "commit"
@@ -742,7 +751,10 @@ class QueueDoiPdfService:
 
     @staticmethod
     def enqueue(
-        request_id: int, run_id: str, cancellation_generation_id: int = 0
+        request_id: int,
+        run_id: str,
+        cancellation_generation_id: int = 0,
+        task_link=None,
     ) -> None:
         context = {"request_id": request_id, "run_id": run_id}
         log_doi_pdf_event("task_enqueue_started", **context)
@@ -786,6 +798,7 @@ class QueueDoiPdfService:
                     **context,
                 )
             raise
+        attach_task(task_link, task_result)
         log_doi_pdf_event("task_enqueued", **context, task_id=task_result.id)
 
 

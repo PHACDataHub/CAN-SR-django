@@ -216,17 +216,20 @@ table.table--framework-table .table-cell-content {
     --bs-btn-border-radius: 0.25rem;
 }
 
-.citation-detail-modal .modal-dialog {
+.citation-detail-modal .modal-dialog,
+#bulk-workflow-status-modal .modal-dialog {
     width: 100%;
     max-width: var(--bs-modal-width);
     margin: 0;
 }
 
-.citation-detail-modal .modal-content {
+.citation-detail-modal .modal-content,
+#bulk-workflow-status-modal .modal-content {
     max-height: calc(100dvh - 4rem);
 }
 
-.citation-detail-modal .modal-body {
+.citation-detail-modal .modal-body,
+#bulk-workflow-status-modal .modal-body {
     overflow-y: auto;
 }
 

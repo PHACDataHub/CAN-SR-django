@@ -167,7 +167,7 @@ Queue entrypoint: `services.phase2_workflow.QueueCitationWorkflowService`. The r
 
 - Dispatch failures mark the affected workflow-owned result failed/abandoned and allow other independent dispatches to continue. Unexpected processing exceptions also record terminal result states and re-raise for task reporting. Existing prompt-output retries remain unchanged; parameter extraction has no critical follow-up.
 - Current L2 and parameter prerequisites require **both** completed text and figure extraction. Optional/failed figure extraction is not supported yet. Skipping PDF processing therefore requires existing successful extraction results.
-- Workflows require a backend supporting deferred tasks, such as the configured database backend. The immediate backend is rejected for workflows, though individual processing tasks can still use it.
+- Bulk launches and Phase 2 workflows require a backend supporting deferred tasks, such as the configured database backend. Single-citation Phase 1 and Phase 3 launches can also use the immediate backend.
 - DOI recovery and shallow-data download remain unimplemented.
 
 
@@ -178,3 +178,12 @@ Users with access to a review can request cancellation from its detail page. Adm
 A new workflow or standalone queue operation snapshots the latest committed cancellation ID, or zero when no cancellation record exists. Bulk and citation workflows store it as `cancellation_generation_id`. All downstream work inherits the original value, including citation workflows within a bulk request, PDF work and L2 screening started by phase 2, and critical screening dispatched by initial screening. Tasks queued before this feature was introduced start at zero.
 
 At entry, tasks check for a higher cancellation ID that applies globally or to their review. A task that clears this check runs to completion, including any follow-up dispatch. Those follow-up tasks check the inherited ID when they start. Workflow checkers record a canceled terminal outcome at their next entry. Skipped screening and parameter results become abandoned, and skipped DOI downloads and document extractions become canceled. A document extraction started for a specific review uses that review's scope even if the document is shared. Older extraction jobs without an originating review use the document's linked reviews.
+
+## Workflow task links
+
+Link records have foreign-keys to actual tasks in the database, and link to workflow models, citations and other relevant entities. They are used to report on progress.  
+
+- Each newly queued Phase 1 citation/question pair gets planned initial and critical links. Phase 3 gets one link per citation/parameter. Phase 2 creates links as stages resolve their inputs, including the document for extraction and the questions for L2. PDF download is only planned when needed.
+- Planned links are created before dispatch. The dispatcher attaches the database task result after enqueue succeeds. Existing extraction work can be reused with a linked task when the original workflow's task link is available. The immediate backend does not have task rows to attach.
+- The workflow status page shows counts by step and linked queue status. A planned row without a linked task can represent a dependency, existing work, or work that could not be dispatched. The checkers still determine workflow outcomes from the result records. Deleting a database task result through Django cascades to its link rows.
+- Single-citation L1 and parameter launches use the same request model, checker, and status pages as bulk runs. Concurrent runs in the same phase can cover distinct citations. A launch that overlaps an active run for the same citation and phase is rejected. The immediate backend runs the single-citation completion check after inline dispatch.

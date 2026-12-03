@@ -3,15 +3,16 @@ from django.http import HttpResponse
 
 import htpy as h
 
+from proj.util import MissingPreconditionError
+
 from my_app.models import (
+    BulkWorkflowRequest,
     Parameter,
     ParameterExtractionResult,
     ParameterHumanAnswer,
 )
 from my_app.router import route
-from my_app.services.parameter_extraction import (
-    EnqueueParameterExtractionService,
-)
+from my_app.services.bulk_workflow import queue_single_citation_results
 from my_app.views.screening.document_util_components import (
     DocumentCitationMixin,
     PdfCitationMetadataView,
@@ -109,11 +110,16 @@ class ParameterExtractionProcessView(DocumentCitationMixin):
                 status=409,
             )
 
-        EnqueueParameterExtractionService(
-            rows=[self.citation_row],
-            questions=self.parameters,
-            overwrite_existing=True,
-        ).perform()
+        try:
+            queue_single_citation_results(
+                self.citation_row,
+                self.review,
+                BulkWorkflowRequest.Phase.PARAMETERS,
+                self.parameters,
+                requested_by=request.user,
+            )
+        except MissingPreconditionError as exc:
+            return HttpResponse(str(exc), status=409)
 
         return HttpResponse(
             str(

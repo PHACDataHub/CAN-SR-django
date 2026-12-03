@@ -2,6 +2,7 @@ from datetime import timedelta
 from functools import partial
 
 from django.db import transaction
+from django.db.models import Q
 from django.tasks import default_task_backend
 from django.utils import timezone
 
@@ -75,7 +76,10 @@ def check_bulk_available(review, phase):
     # Called inside queue services' transactions to serialize submissions for a review.
     Review.objects.select_for_update().get(pk=review.pk)
     if BulkWorkflowRequest.objects.filter(
-        review=review, phase=phase, status=WorkflowStatus.PENDING
+        review=review,
+        phase=phase,
+        status=WorkflowStatus.PENDING,
+        citation__isnull=True,
     ).exists():
         raise MissingPreconditionError(
             tdt(
@@ -179,6 +183,17 @@ class QueueBulkResultsService:
                     )
                 service = EnqueueParameterExtractionService
             rows = select_bulk_citations(citations, self.start, self.end)
+            if BulkWorkflowRequest.objects.filter(
+                review=self.review,
+                phase=self.phase,
+                status=WorkflowStatus.PENDING,
+                citation__in=rows,
+            ).exists():
+                raise MissingPreconditionError(
+                    tdt(
+                        "A selected citation already has a pending run for this phase."
+                    )
+                )
             bulk = BulkWorkflowRequest.objects.create(
                 review=self.review,
                 phase=self.phase,
@@ -195,6 +210,54 @@ class QueueBulkResultsService:
                 partial(bulk_checker_task(bulk).enqueue, request_id=bulk.pk)
             )
         return bulk
+
+
+def queue_single_citation_results(
+    citation, review, phase, questions, *, requested_by
+):
+    if phase == BulkWorkflowRequest.Phase.L1:
+        service = EnqueueL1ScreeningService
+        result_lookup = "l1_results__citation"
+    elif phase == BulkWorkflowRequest.Phase.PARAMETERS:
+        service = EnqueueParameterExtractionService
+        result_lookup = "parameter_results__citation"
+    else:
+        raise ValueError("This service queues phase 1 or phase 3 results.")
+
+    with transaction.atomic():
+        Review.objects.select_for_update().get(pk=review.pk)
+        if (
+            BulkWorkflowRequest.objects.filter(
+                review=review,
+                phase=phase,
+                status=WorkflowStatus.PENDING,
+            )
+            .filter(Q(citation=citation) | Q(**{result_lookup: citation}))
+            .exists()
+        ):
+            raise MissingPreconditionError(
+                tdt("This citation already has a pending run for this phase.")
+            )
+        run = BulkWorkflowRequest.objects.create(
+            review=review,
+            citation=citation,
+            phase=phase,
+            requested_by=requested_by,
+            cancellation_generation_id=current_cancellation_generation_id(),
+        )
+        service(
+            rows=[citation],
+            questions=questions,
+            overwrite_existing=True,
+            bulk_request=run,
+        ).perform()
+        if default_task_backend.supports_defer:
+            transaction.on_commit(
+                partial(bulk_checker_task(run).enqueue, request_id=run.pk)
+            )
+        else:
+            transaction.on_commit(partial(check_bulk_workflow_result, run.pk))
+    return run
 
 
 def check_bulk_workflow_result(request_id):

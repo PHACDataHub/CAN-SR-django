@@ -14,6 +14,7 @@ from my_app.models import (
     L1ScreeningResult,
     ScreeningResultStatus,
 )
+from my_app.models.workflow import Phase1TaskLink, ScreeningStep
 from my_app.prompts.l1_screening_prompt import (
     UnexpectedLLMOutputError,
     get_l1_screening_results,
@@ -23,6 +24,7 @@ from my_app.services.task_cancellation import (
     current_cancellation_generation_id,
 )
 from my_app.services.workflow_scheduling import DEPENDENT_TASK_PRIORITY
+from my_app.services.workflow_task_links import attach_task, enqueue_critical
 from shortcuts import logger
 
 
@@ -83,23 +85,45 @@ class EnqueueL1ScreeningService:
                     if (citation_id, question.pk) not in existing_pairs
                 ]
             )
+            initial_links = {}
+            if self.bulk_request is not None:
+                links = Phase1TaskLink.objects.bulk_create(
+                    [
+                        Phase1TaskLink(
+                            bulk_request=self.bulk_request,
+                            citation_id=result.citation_id,
+                            question_id=result.question_id,
+                            step=step,
+                        )
+                        for result in results
+                        for step in ScreeningStep
+                    ]
+                )
+                initial_links = {
+                    (link.citation_id, link.question_id): link
+                    for link in links
+                    if link.step == ScreeningStep.INITIAL
+                }
             for result in results:
                 transaction.on_commit(
                     partial(
                         self.enqueue_task_for_result,
                         result.pk,
                         cancellation_generation_id,
+                        initial_links.get(
+                            (result.citation_id, result.question_id)
+                        ),
                     )
                 )
         return results
 
     def enqueue_task_for_result(
-        self, result_id: int, cancellation_generation_id: int
+        self, result_id: int, cancellation_generation_id: int, link=None
     ) -> None:
         from my_app.tasks.l1_screening import process_l1_screening_task
 
         try:
-            process_l1_screening_task.enqueue(
+            task_result = process_l1_screening_task.enqueue(
                 result_id=result_id,
                 cancellation_generation_id=cancellation_generation_id,
             )
@@ -113,6 +137,8 @@ class EnqueueL1ScreeningService:
             logger.exception(
                 "Could not dispatch L1ScreeningResult id=%s", result_id
             )
+        else:
+            attach_task(link, task_result)
 
 
 class ProcessL1ScreeningService:
@@ -233,8 +259,20 @@ class ProcessL1ScreeningService:
                 critical_task = critical_task.using(
                     priority=DEPENDENT_TASK_PRIORITY
                 )
+            link_lookup = None
+            if result.bulk_request_id:
+                link_lookup = {
+                    "bulk_request_id": result.bulk_request_id,
+                    "question_id": result.question_id,
+                    "step": ScreeningStep.CRITICAL,
+                }
+                link_lookup["citation_id"] = result.citation_id
             transaction.on_commit(
-                lambda: critical_task.enqueue(
+                partial(
+                    enqueue_critical,
+                    critical_task,
+                    Phase1TaskLink,
+                    link_lookup,
                     result_id=critical_result.pk,
                     cancellation_generation_id=self.cancellation_generation_id,
                 )

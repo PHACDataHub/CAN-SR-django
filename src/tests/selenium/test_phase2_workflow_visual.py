@@ -64,15 +64,18 @@ def workflow_context():
     return review, citation
 
 
-def capture_page(driver, live_server, save_screenshot, url, name):
+def capture_page(
+    driver, live_server, save_screenshot, url, name, *, modal=False
+):
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support import expected_conditions as ec
     from selenium.webdriver.support.ui import WebDriverWait
 
     driver.get(live_server.url + url)
-    WebDriverWait(driver, 10).until(
-        ec.visibility_of_element_located((By.TAG_NAME, "h1"))
-    )
+    heading = (By.TAG_NAME, "h1")
+    if modal:
+        heading = (By.ID, "bulk-workflow-status-title")
+    WebDriverWait(driver, 10).until(ec.visibility_of_element_located(heading))
     assert save_screenshot(driver, snapshot_name=name).is_file()
 
 
@@ -231,4 +234,5 @@ def test_phase2_status_screenshots(
         save_screenshot,
         url,
         f"phase2-{scope}-status-{case}-{viewport}",
+        modal=scope == "bulk",
     )

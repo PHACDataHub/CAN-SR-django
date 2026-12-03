@@ -1,6 +1,10 @@
+from datetime import timedelta
+
 from django.urls import reverse
+from django.utils import timezone
 
 import pytest
+from freezegun import freeze_time
 from phac_aspc.rules import patch_rules
 
 from my_app.model_factories import (
@@ -51,7 +55,13 @@ def test_bulk_launch_status_and_list_links(
         bulk = BulkWorkflowRequest.objects.get()
         assert bulk.phase == phase
         assert bulk.requested_by == vanilla_user
-        status = vanilla_client.get(response.url)
+        shell = vanilla_client.get(response.url)
+        assert shell.status_code == 200
+        assert b'hx-trigger="load, click"' in shell.content
+        status = vanilla_client.get(
+            response.url, headers={"HX-Request": "true"}
+        )
+        assert b"data-modal" in status.content
         assert status.status_code == 200
         assert b"Pending" in status.content
         assert citations[0].title in status.content.decode()
@@ -205,7 +215,9 @@ def test_status_groups_questions_by_citation_and_waits_for_critical(
     else:
         bulk.parameter_results.update(status="completed")
     with patch_rules(can_access_review=True):
-        response = vanilla_client.get(status_url(phase, review, bulk))
+        response = vanilla_client.get(
+            status_url(phase, review, bulk), headers={"HX-Request": "true"}
+        )
     body = response.content.decode()
     assert body.count(citations[0].title) == 1
     if phase == 1:
@@ -214,7 +226,9 @@ def test_status_groups_questions_by_citation_and_waits_for_critical(
             initial_result=bulk.l1_results.get(), status="completed"
         )
         with patch_rules(can_access_review=True):
-            response = vanilla_client.get(status_url(phase, review, bulk))
+            response = vanilla_client.get(
+                status_url(phase, review, bulk), headers={"HX-Request": "true"}
+            )
         assert ": Completed" in response.content.decode()
     else:
         assert ": Completed" in body
@@ -248,3 +262,26 @@ def test_bulk_phase2_range_does_not_count_as_selected_process(vanilla_client):
     assert response.status_code == 200
     assert b"Select at least one phase 2 process" in response.content
     assert not BulkWorkflowRequest.objects.exists()
+
+
+@freeze_time("2026-12-02 12:00:00")
+def test_screening_list_shows_recent_completed_bulk_runs(vanilla_client):
+    review, _, _, _ = bulk_context(1)
+    recent, expired = BulkWorkflowRequestFactory.create_batch(
+        2, review=review, phase=1, status="completed"
+    )
+    BulkWorkflowRequest.objects.filter(pk=expired.pk).update(
+        requested_at=timezone.now() - timedelta(hours=12)
+    )
+
+    with patch_rules(can_access_review=True):
+        response = vanilla_client.get(
+            reverse("l1_citations_list", args=[review.pk])
+        )
+
+    assert response.status_code == 200
+    assert (
+        f'hx-get="{status_url(1, review, recent)}"'
+        in response.content.decode()
+    )
+    assert status_url(1, review, expired) not in response.content.decode()

@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import htpy as h
 
 from my_app.models import Citation, CitationStatus, L2ScreeningQuestion, Review
+from my_app.models.workflow import BulkWorkflowRequest
 from my_app.queries import (
     L2ScreeningStatusFetcher,
     ReviewStage,
@@ -29,6 +30,7 @@ from my_app.views.screening.filters import (
 )
 from my_app.views.screening.l2.components import L2ScreeningBadge
 from my_app.views.screening.refresh import workflow_refresh_attrs
+from my_app.views.screening.workflows import RecentBulkWorkflows
 from my_app.views.view_utils import (
     paginated_component_response,
     url_with_same_params,
@@ -123,10 +125,11 @@ class L2ScreeningComponent:
                 citations_update=True,
             ),
         )[
+            RecentBulkWorkflows(self.review, BulkWorkflowRequest.Phase.L2),
             h.div(".row.g-4", hx_sync="body:replace")[
                 h.div(".col-lg-5")[self.render_progress_panel()],
                 h.div(".col-lg-7")[self.render_citations_panel()],
-            ]
+            ],
         ]
 
     def render_progress_panel(self):

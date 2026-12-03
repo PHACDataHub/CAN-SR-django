@@ -6,6 +6,7 @@ from my_app.models import (
     Review,
     ScreeningResultStatus,
 )
+from my_app.models.workflow import BulkWorkflowRequest
 from my_app.queries import (
     L1ScreeningStatusFetcher,
     get_screening_status_counts,
@@ -25,6 +26,7 @@ from my_app.views.screening.refresh import (
     workflow_refresh_attrs,
 )
 from my_app.views.screening.util import BADGE_CLASSES
+from my_app.views.screening.workflows import RecentBulkWorkflows
 from my_app.views.view_utils import (
     MustAccessReviewMixin,
     paginated_component_response,
@@ -175,10 +177,11 @@ class L1ScreeningComponent:
                 self.page_url(self.page_number, self.component_url),
             ),
         )[
+            RecentBulkWorkflows(self.review, BulkWorkflowRequest.Phase.L1),
             h.div(".row.g-4", hx_sync="body:replace")[
                 h.div(".col-lg-5")[self.render_progress_panel()],
                 h.div(".col-lg-7")[self.render_citations_panel()],
-            ]
+            ],
         ]
 
     def render_progress_panel(self):

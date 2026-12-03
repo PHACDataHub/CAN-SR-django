@@ -15,6 +15,7 @@ from my_app.models import (
     ScreeningResultStatus,
     TextExtractionResult,
 )
+from my_app.models.workflow import Phase2TaskLink, ScreeningStep
 from my_app.prompts.l2_screening_prompt import (
     UnexpectedLLMOutputError,
     get_l2_screening_results,
@@ -28,6 +29,7 @@ from my_app.services.task_cancellation import (
     current_cancellation_generation_id,
 )
 from my_app.services.workflow_scheduling import DEPENDENT_TASK_PRIORITY
+from my_app.services.workflow_task_links import attach_task, enqueue_critical
 from shortcuts import logger
 
 
@@ -57,7 +59,7 @@ class EnqueueL2ScreeningService:
         self.task_priority = task_priority
 
     def enqueue_task_for_result(
-        self, result_id: int, cancellation_generation_id: int
+        self, result_id: int, cancellation_generation_id: int, link=None
     ) -> None:
         logger.info(
             "Enqueuing background L2 screening processing for result_id=%s",
@@ -69,7 +71,7 @@ class EnqueueL2ScreeningService:
             task = process_l2_screening_task
             if self.task_priority:
                 task = task.using(priority=self.task_priority)
-            task.enqueue(
+            task_result = task.enqueue(
                 result_id=result_id,
                 cancellation_generation_id=cancellation_generation_id,
             )
@@ -81,6 +83,8 @@ class EnqueueL2ScreeningService:
                 abandoned_at=timezone.now(),
             )
             logger.exception("Could not dispatch L2 result_id=%s", result_id)
+        else:
+            attach_task(link, task_result)
 
     def perform(self):
         citations = list(
@@ -134,12 +138,33 @@ class EnqueueL2ScreeningService:
                     if (citation_id, question.pk) not in existing_pairs
                 ]
             )
+            initial_links = {}
+            if self.workflow_request is not None:
+                links = Phase2TaskLink.objects.bulk_create(
+                    [
+                        Phase2TaskLink(
+                            workflow_request=self.workflow_request,
+                            question_id=result.question_id,
+                            step=step,
+                        )
+                        for result in results
+                        for step in ScreeningStep
+                    ]
+                )
+                initial_links = {
+                    (link.workflow_request_id, link.question_id): link
+                    for link in links
+                    if link.step == ScreeningStep.INITIAL
+                }
             for result in results:
                 transaction.on_commit(
                     partial(
                         self.enqueue_task_for_result,
                         result.pk,
                         cancellation_generation_id,
+                        initial_links.get(
+                            (result.workflow_request_id, result.question_id)
+                        ),
                     ),
                 )
         return results
@@ -280,8 +305,19 @@ class ProcessL2ScreeningService:
                 critical_task = critical_task.using(
                     priority=DEPENDENT_TASK_PRIORITY
                 )
+            link_lookup = None
+            if result.workflow_request_id:
+                link_lookup = {
+                    "workflow_request_id": result.workflow_request_id,
+                    "question_id": result.question_id,
+                    "step": ScreeningStep.CRITICAL,
+                }
             transaction.on_commit(
-                lambda: critical_task.enqueue(
+                partial(
+                    enqueue_critical,
+                    critical_task,
+                    Phase2TaskLink,
+                    link_lookup,
                     result_id=critical_result.pk,
                     cancellation_generation_id=self.cancellation_generation_id,
                 )

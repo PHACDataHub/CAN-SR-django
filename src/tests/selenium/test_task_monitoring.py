@@ -258,11 +258,14 @@ def test_admin_monitors_workflows(
     bulk = BulkWorkflowRequestFactory(
         phase=BulkWorkflowRequest.Phase.L2, requested_by=admin_user
     )
-    BulkWorkflowRequestFactory(
+    older = BulkWorkflowRequestFactory(
         review=bulk.review,
         phase=BulkWorkflowRequest.Phase.L1,
         status=WorkflowStatus.COMPLETED,
         finished_at=timezone.now(),
+    )
+    BulkWorkflowRequest.objects.filter(pk=older.pk).update(
+        requested_at=timezone.now() - timedelta(hours=13)
     )
     child = Phase2CitationWorkflowRequestFactory(
         bulk_request=bulk,
@@ -283,6 +286,14 @@ def test_admin_monitors_workflows(
     driver.find_element(By.LINK_TEXT, "Bulk workflows").click()
     assert driver.find_element(By.ID, "result-count").text == "Showing 2 of 2"
     assert save_screenshot(driver, "bulk-workflow-monitoring").is_file()
+    modal_locator = (By.ID, "bulk-workflow-status-modal")
+    driver.find_element(By.LINK_TEXT, str(older.pk)).click()
+    modal = wait.until(ec.visibility_of_element_located(modal_locator))
+    assert "Phase 1 workflow status" in modal.text
+    modal.find_element(
+        By.CSS_SELECTOR, ".modal-footer [data-modal-close]"
+    ).click()
+    wait.until(ec.invisibility_of_element_located(modal_locator))
 
     driver.find_element(By.CSS_SELECTOR, "#content summary").click()
     Select(driver.find_element(By.NAME, "phase")).select_by_value("2")
@@ -299,6 +310,14 @@ def test_admin_monitors_workflows(
         driver, "bulk-workflow-monitoring-filtered"
     ).is_file()
 
+    bulk_link.click()
+    modal = wait.until(ec.visibility_of_element_located(modal_locator))
+    assert "Example review citation" in modal.text
+    assert save_screenshot(driver, "bulk-workflow-monitoring-modal").is_file()
+    modal.find_element(
+        By.CSS_SELECTOR, ".modal-footer [data-modal-close]"
+    ).click()
+    wait.until(ec.invisibility_of_element_located(modal_locator))
     driver.find_element(By.LINK_TEXT, "Phase 2 citation workflows").click()
     assert driver.find_element(By.ID, "result-count").text == "Showing 2 of 2"
     assert save_screenshot(driver, "citation-workflow-monitoring").is_file()
