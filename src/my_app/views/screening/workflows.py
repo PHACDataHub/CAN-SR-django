@@ -1,13 +1,20 @@
+from datetime import timedelta
 from itertools import groupby
 
 from django import forms
 from django.db.models import Count
-from django.http import HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect
 from django.tasks import TaskResultStatus
+from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.utils.formats import date_format
+from django.views.decorators.vary import vary_on_headers
 from django.views.generic import DetailView, FormView
 
 import htpy as h
 
+from proj.htpy.modal_component import ModalComponent
+from proj.text import tm
 from proj.util import MissingPreconditionError
 
 from my_app.models import (
@@ -206,90 +213,223 @@ def WorkflowTaskCounts(workflow):
     ]
 
 
-class WorkflowStatusTemplate(BasePageTemplate):
-    def members(self, workflow):
-        if not isinstance(workflow, BulkWorkflowRequest):
-            return []
-        if workflow.phase == BulkWorkflowRequest.Phase.L2:
-            return [
-                h.li[
-                    h.a(
-                        href=reverse(
-                            "phase2_citation_workflow_status",
-                            args=[workflow.review_id, child.pk],
-                        )
-                    )[child.citation.display_title],
-                    ": ",
-                    child.get_status_display(),
-                ]
-                for child in workflow.citation_requests.select_related(
-                    "citation"
-                )
+def WorkflowStatusMembers(workflow):
+    if not isinstance(workflow, BulkWorkflowRequest):
+        return []
+    if workflow.phase == BulkWorkflowRequest.Phase.L2:
+        return [
+            h.li[
+                h.a(
+                    href=reverse(
+                        "phase2_citation_workflow_status",
+                        args=[workflow.review_id, child.pk],
+                    )
+                )[child.citation.display_title],
+                ": ",
+                child.get_status_display(),
             ]
+            for child in workflow.citation_requests.select_related("citation")
+        ]
+    if workflow.phase == BulkWorkflowRequest.Phase.L1:
+        results = workflow.l1_results.select_related(
+            "citation", "critical_result"
+        )
+    else:
+        results = workflow.parameter_results.select_related("citation")
+    members = []
+    for citation_id, group in groupby(
+        results.order_by("citation_id"),
+        key=lambda result: result.citation_id,
+    ):
+        rows = list(group)
         if workflow.phase == BulkWorkflowRequest.Phase.L1:
-            results = workflow.l1_results.select_related(
-                "citation", "critical_result"
+            status = screening_status(rows)
+            url = reverse(
+                "l1_citation_detail",
+                args=[workflow.review_id, citation_id],
             )
         else:
-            results = workflow.parameter_results.select_related("citation")
-        members = []
-        for citation_id, group in groupby(
-            results.order_by("citation_id"),
-            key=lambda result: result.citation_id,
-        ):
-            rows = list(group)
-            if workflow.phase == BulkWorkflowRequest.Phase.L1:
-                status = screening_status(rows)
-                url = reverse(
-                    "l1_citation_detail",
-                    args=[workflow.review_id, citation_id],
-                )
-            else:
-                status = parameter_status(rows)
-                url = reverse(
-                    "parameter_extraction_citation_detail",
-                    args=[workflow.review_id, citation_id],
-                )
-            members.append(
-                h.li[
-                    h.a(href=url)[rows[0].citation.display_title],
-                    ": ",
-                    status.label,
-                ]
+            status = parameter_status(rows)
+            url = reverse(
+                "parameter_extraction_citation_detail",
+                args=[workflow.review_id, citation_id],
             )
-        return members
+        members.append(
+            h.li[
+                h.a(href=url)[rows[0].citation.display_title],
+                ": ",
+                status.label,
+            ]
+        )
+    return members
 
+
+def bulk_workflow_status_url(workflow):
+    args = [workflow.review_id, workflow.pk]
+    if workflow.phase == BulkWorkflowRequest.Phase.L1:
+        return reverse("phase1_bulk_workflow_status", args=args)
+    if workflow.phase == BulkWorkflowRequest.Phase.L2:
+        return reverse("phase2_bulk_workflow_status", args=args)
+    return reverse("phase3_bulk_workflow_status", args=args)
+
+
+def BulkWorkflowStatusLink(workflow, label):
+    url = bulk_workflow_status_url(workflow)
+    return h.a(
+        href=url,
+        hx_get=url,
+        hx_target="#modal-slot",
+        hx_swap="innerHTML",
+        hx_sync="this:drop",
+        hx_disabled_elt="this",
+    )[label]
+
+
+def RecentBulkWorkflows(review, phase):
+    workflows = list(
+        BulkWorkflowRequest.objects.filter(
+            review=review,
+            phase=phase,
+            citation__isnull=True,
+            requested_at__gt=timezone.now() - timedelta(hours=12),
+        ).order_by("-requested_at", "-pk")
+    )
+    if not workflows:
+        return None
+    return h.section(".mb-3")[
+        h.h2(".h5")[tdt("Recent bulk workflows")],
+        h.ul[
+            [
+                h.li[
+                    BulkWorkflowStatusLink(
+                        workflow,
+                        date_format(
+                            timezone.localtime(workflow.requested_at),
+                            "DATETIME_FORMAT",
+                        ),
+                    ),
+                    " · ",
+                    workflow.get_status_display(),
+                ]
+                for workflow in workflows
+            ]
+        ],
+    ]
+
+
+def WorkflowStatusTitle(workflow):
+    phase = BulkWorkflowRequest.Phase.L2
+    if isinstance(workflow, BulkWorkflowRequest):
+        phase = BulkWorkflowRequest.Phase(workflow.phase)
+    return tdt("{phase} workflow status").format(phase=phase.label)
+
+
+def WorkflowStatusContent(workflow):
+    citation_title = None
+    if workflow.citation_id:
+        citation_title = h.p[workflow.citation.display_title]
+    return h.fragment[
+        citation_title,
+        h.p[workflow.get_status_display()],
+        h.p[workflow.error] if workflow.error else None,
+        h.p[tdt("Requested at"), ": ", str(workflow.requested_at)],
+        h.p[tdt("Finished at"), ": ", str(workflow.finished_at or "")],
+        h.ul[WorkflowStatusMembers(workflow)],
+        WorkflowTaskCounts(workflow),
+    ]
+
+
+class WorkflowStatusTemplate(BasePageTemplate):
     def content(self):
         workflow = self.context["object"]
-        phase = BulkWorkflowRequest.Phase.L2
-        citation_title = None
-        if isinstance(workflow, BulkWorkflowRequest):
-            phase = BulkWorkflowRequest.Phase(workflow.phase)
-        if workflow.citation_id:
-            citation_title = h.p[workflow.citation.display_title]
-        title = tdt("{phase} workflow status").format(phase=phase.label)
+        title = WorkflowStatusTitle(workflow)
         return h.div(".container")[
             bc.BreadcrumbTrailForReview(self.context["review"])[
                 bc.BreadcrumbItem(label=title)
             ],
             h.h1[title],
-            citation_title,
-            h.p[workflow.get_status_display()],
-            h.p[workflow.error],
-            h.p[tdt("Requested at"), ": ", str(workflow.requested_at)],
-            h.p[tdt("Finished at"), ": ", str(workflow.finished_at or "")],
-            h.ul[self.members(workflow)],
-            WorkflowTaskCounts(workflow),
+            WorkflowStatusContent(workflow),
             h.a(".btn.btn-secondary", href=self.request.path)[
                 tdt("Refresh status")
             ],
         ]
 
 
+class BulkWorkflowStatusShell(BasePageTemplate):
+    def head_title(self):
+        return WorkflowStatusTitle(self.context["object"])
+
+    def content(self):
+        workflow = self.context["object"]
+        url = bulk_workflow_status_url(workflow)
+        args = [workflow.review_id]
+        if workflow.phase == BulkWorkflowRequest.Phase.L1:
+            list_url = reverse("l1_citations_list", args=args)
+        elif workflow.phase == BulkWorkflowRequest.Phase.L2:
+            list_url = reverse("l2_citations_list", args=args)
+        else:
+            list_url = reverse(
+                "parameter_extraction_citations_list", args=args
+            )
+        return h.div(".container")[
+            h.a(href=list_url)[tdt("Back to citations")],
+            h.button(
+                ".btn.btn-primary.ms-2",
+                type="button",
+                hx_get=url,
+                hx_trigger="load, click",
+                hx_target="#modal-slot",
+            )[tdt("View workflow status")],
+        ]
+
+
+def BulkWorkflowStatusModal(workflow):
+    title = WorkflowStatusTitle(workflow)
+    return ModalComponent(
+        modal_id="bulk-workflow-status-modal",
+        aria_labelledby="bulk-workflow-status-title",
+        header=h.fragment[
+            h.h1("#bulk-workflow-status-title.modal-title.fs-5")[title],
+            h.button(
+                ".btn-close",
+                type="button",
+                data_modal_close=True,
+                aria_label=str(tm("close")),
+            ),
+        ],
+        footer=h.fragment[
+            h.button(
+                ".btn.btn-primary",
+                type="button",
+                hx_get=bulk_workflow_status_url(workflow),
+                hx_target="#bulk-workflow-status-content",
+                hx_select="#bulk-workflow-status-content",
+                hx_swap="outerHTML",
+                hx_disabled_elt="this",
+            )[tdt("Refresh status")],
+            h.button(
+                ".btn.btn-secondary", type="button", data_modal_close=True
+            )[tm("close")],
+        ],
+    )[
+        h.div(aria_live="polite")[
+            h.div("#bulk-workflow-status-content")[
+                WorkflowStatusContent(workflow)
+            ]
+        ]
+    ]
+
+
+@method_decorator(vary_on_headers("HX-Request"), name="dispatch")
 class BulkWorkflowStatusView(
     MustAccessReviewMixin, HtpyTemplateMixin, DetailView
 ):
-    template_component = WorkflowStatusTemplate
+    template_component = BulkWorkflowStatusShell
+
+    def render_to_response(self, context, **response_kwargs):
+        if self.request.htmx:
+            return HttpResponse(str(BulkWorkflowStatusModal(self.object)))
+        return super().render_to_response(context, **response_kwargs)
 
     def get_queryset(self):
         return BulkWorkflowRequest.objects.filter(

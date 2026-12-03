@@ -12,6 +12,7 @@ from proj.text import tdt
 from my_app.models import BulkWorkflowRequest, Phase2CitationWorkflowRequest
 from my_app.models.workflow import WorkflowStatus
 from my_app.router import route
+from my_app.views.screening.workflows import BulkWorkflowStatusLink
 from my_app.views.task_monitoring import (
     MonitoringListPage,
     WorkflowMonitoringLinks,
@@ -103,22 +104,7 @@ class CitationWorkflowFilterForm(WorkflowFilterForm):
 
 
 def bulk_workflow_link(workflow):
-    if workflow.phase == BulkWorkflowRequest.Phase.L1:
-        url = reverse(
-            "phase1_bulk_workflow_status",
-            args=[workflow.review_id, workflow.pk],
-        )
-    elif workflow.phase == BulkWorkflowRequest.Phase.L2:
-        url = reverse(
-            "phase2_bulk_workflow_status",
-            args=[workflow.review_id, workflow.pk],
-        )
-    else:
-        url = reverse(
-            "phase3_bulk_workflow_status",
-            args=[workflow.review_id, workflow.pk],
-        )
-    return h.a(href=url)[str(workflow.pk)]
+    return BulkWorkflowStatusLink(workflow, str(workflow.pk))
 
 
 def review_link(review):

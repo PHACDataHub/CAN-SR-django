@@ -431,7 +431,8 @@ def test_single_citation_launch_tracks_workflow_and_task_links(
             assert launch(first).status_code == 409
             assert launch(second).status_code == 200
         status_response = vanilla_client.get(
-            reverse(status_route, args=[review.pk, run.pk])
+            reverse(status_route, args=[review.pk, run.pk]),
+            headers={"HX-Request": "true"},
         )
 
     assert response.status_code == status_response.status_code == 200

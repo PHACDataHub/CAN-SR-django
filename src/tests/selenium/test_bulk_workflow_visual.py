@@ -117,6 +117,7 @@ def test_bulk_status_screenshots(
         save_screenshot,
         status_url(phase, review, bulk),
         f"phase{phase}-bulk-status-{status}-{viewport}",
+        modal=True,
     )
 
 
@@ -184,6 +185,9 @@ def test_bulk_custom_range_screenshots(
     end.send_keys("3")
     driver.find_element(*submit_locator).click()
     wait.until(ec.url_changes(url))
+    wait.until(
+        ec.visibility_of_element_located((By.ID, "bulk-workflow-status-modal"))
+    )
 
     bulk = BulkWorkflowRequest.objects.get(review=review, phase=phase)
     if phase == 1:
@@ -195,3 +199,123 @@ def test_bulk_custom_range_screenshots(
     assert set(results.values_list("citation_id", flat=True)) == {
         citation.pk for citation in citations[1:]
     }
+
+
+@pytest.mark.parametrize(
+    "phase,list_route,step",
+    [
+        (1, "l1_citations_list", "Initial screening"),
+        (2, "l2_citations_list", "PDF download"),
+        (3, "parameter_extraction_citations_list", "Parameter extraction"),
+    ],
+)
+def test_screening_list_opens_and_refreshes_recent_workflow(
+    live_server,
+    driver,
+    admin_user,
+    force_login,
+    save_screenshot,
+    settings,
+    phase,
+    list_route,
+    step,
+):
+    from datetime import timedelta
+
+    from django.tasks import TaskResultStatus
+    from django.utils import timezone
+
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.support import expected_conditions as ec
+    from selenium.webdriver.support.ui import WebDriverWait
+
+    from my_app.model_factories import BulkWorkflowRequestFactory
+    from my_app.services.phase2_workflow import (
+        QueueBulkWorkflowService,
+        check_citation_workflow_result,
+    )
+    from my_app.views.screening.workflows import bulk_workflow_status_url
+
+    settings.ENABLE_HTMX_POLLING = False
+    review, citations, question, option = bulk_context(
+        1 if phase == 2 else phase
+    )
+    if phase == 2:
+        option.screening_action = ScreeningActions.ScreenIn
+        option.save(update_fields=["screening_action"])
+        citation = citations[0]
+        citation.doi = "10.1234/example"
+        citation.save(update_fields=["doi"])
+        L1HumanAnswerFactory(
+            citation=citation, question=question, selected_option=option
+        )
+        bulk = QueueBulkWorkflowService(
+            review,
+            requested_by=admin_user,
+            should_process_pdf=False,
+            should_run_l2=False,
+        ).perform()
+        child = bulk.citation_requests.get()
+        check_citation_workflow_result(child.pk)
+        link = child.task_links.get()
+    else:
+        bulk = QueueBulkResultsService(
+            review, phase, requested_by=admin_user
+        ).perform()
+        if phase == 1:
+            link = bulk.phase1_task_links.filter(task__isnull=False).first()
+        else:
+            link = bulk.phase3_task_links.first()
+    old = BulkWorkflowRequestFactory(
+        review=review, phase=phase, status="completed"
+    )
+    BulkWorkflowRequest.objects.filter(pk=old.pk).update(
+        requested_at=timezone.now() - timedelta(hours=13)
+    )
+
+    force_login(admin_user)
+    url = live_server.url + reverse(list_route, args=[review.pk])
+    driver.get(url)
+    links = driver.find_elements(By.CSS_SELECTOR, "a[hx-target='#modal-slot']")
+    assert live_server.url + bulk_workflow_status_url(old) not in {
+        element.get_attribute("href") for element in links
+    }
+    driver.find_element(
+        By.CSS_SELECTOR, f'a[href="{bulk_workflow_status_url(bulk)}"]'
+    ).click()
+
+    wait = WebDriverWait(driver, 10)
+    modal_locator = (By.ID, "bulk-workflow-status-modal")
+    modal = wait.until(ec.visibility_of_element_located(modal_locator))
+    table = (By.CSS_SELECTOR, "#bulk-workflow-status-content table")
+    ready_row = f"{step} {TaskResultStatus.READY.label}"
+    assert ready_row in modal.find_element(*table).text.replace("\n", " ")
+    if phase == 1:
+        assert "Critical screening No linked task" in modal.find_element(
+            *table
+        ).text.replace("\n", " ")
+    assert driver.current_url == url
+    assert save_screenshot(
+        driver, f"phase{phase}-screening-workflow-modal"
+    ).is_file()
+
+    task = link.task
+    task.status = TaskResultStatus.SUCCESSFUL
+    task.save(update_fields=["status"])
+    modal.find_element(
+        By.XPATH, ".//button[normalize-space()='Refresh status']"
+    ).click()
+    wait.until(
+        ec.text_to_be_present_in_element(
+            table, str(TaskResultStatus.SUCCESSFUL.label)
+        )
+    )
+    assert driver.find_element(*modal_locator) == modal
+    assert save_screenshot(
+        driver, f"phase{phase}-screening-workflow-modal-refreshed"
+    ).is_file()
+    modal.find_element(
+        By.CSS_SELECTOR, ".modal-footer [data-modal-close]"
+    ).click()
+    wait.until(ec.invisibility_of_element_located(modal_locator))
+    assert driver.current_url == url

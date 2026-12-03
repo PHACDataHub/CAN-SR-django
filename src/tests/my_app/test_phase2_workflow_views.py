@@ -52,7 +52,9 @@ def test_launch_form_and_status(vanilla_client, vanilla_user, bulk):
         assert not Phase2CitationWorkflowRequest.objects.exists()
         response = vanilla_client.post(url, {"should_download_pdf": "on"})
         assert response.status_code == 302
-        status_response = vanilla_client.get(response.url)
+        status_response = vanilla_client.get(
+            response.url, headers={"HX-Request": "true"}
+        )
         assert status_response.status_code == 200
         assert b"Pending" in status_response.content
     model = Phase2CitationWorkflowRequest
@@ -127,7 +129,8 @@ def test_bulk_status_links_to_citation_requests(vanilla_client):
         response = vanilla_client.get(
             reverse(
                 "phase2_bulk_workflow_status", args=[bulk.review_id, bulk.pk]
-            )
+            ),
+            headers={"HX-Request": "true"},
         )
     assert response.status_code == 200
     assert (

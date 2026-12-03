@@ -8,6 +8,7 @@ from my_app.models import (
     Review,
     ScreeningResultStatus,
 )
+from my_app.models.workflow import BulkWorkflowRequest
 from my_app.queries import (
     ParameterExtractionStatusFetcher,
     ReviewStage,
@@ -40,6 +41,7 @@ from my_app.views.screening.util import (
     BADGE_CLASSES,
     can_start_parameter_extraction,
 )
+from my_app.views.screening.workflows import RecentBulkWorkflows
 from my_app.views.view_utils import (
     paginated_component_response,
     url_with_same_params,
@@ -165,10 +167,13 @@ class ParameterExtractionComponent:
                 citations_update=True,
             ),
         )[
+            RecentBulkWorkflows(
+                self.review, BulkWorkflowRequest.Phase.PARAMETERS
+            ),
             h.div(".row.g-4", hx_sync="body:replace")[
                 h.div(".col-lg-5")[self.render_progress_panel()],
                 h.div(".col-lg-7")[self.render_citations_panel()],
-            ]
+            ],
         ]
 
     def render_progress_panel(self):
