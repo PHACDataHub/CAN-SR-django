@@ -5,6 +5,13 @@ skip the technical section; it records maintenance and development work.
 
 See our [user-facing-issues](https://github.com/PHACDataHub/CAN-SR-django/issues?q=is%3Aissue+state%3Aopen+label%3Auser-facing) for a list of open user-facing features and bugs that we're already aware of. 
 
+## [3.5.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v3.4.0...v3.5.0) (2026-12-03)
+
+
+### User-facing changes
+
+* Add linkage records to monitor workflows at the granular task level ([#103](https://github.com/PHACDataHub/CAN-SR-django/issues/103)) ([75c69ae](https://github.com/PHACDataHub/CAN-SR-django/commit/75c69ae402a780a9baa20c294bd33e589850aa57))
+
 ## [3.4.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v3.3.0...v3.4.0) (2026-12-01)
 
 
