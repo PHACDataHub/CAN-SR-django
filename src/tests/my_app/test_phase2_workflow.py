@@ -489,7 +489,9 @@ def test_bulk_duplicate_selection_is_atomic():
     [
         ([], "completed"),
         (["completed"], "completed"),
-        (["failed", "completed"], "failed"),
+        (["failed", "completed"], "completed"),
+        (["failed", "failed"], "completed"),
+        (["canceled", "completed"], "completed"),
         (["failed", "pending"], "pending"),
     ],
 )

@@ -79,7 +79,8 @@ def test_bulk_launch_status_and_list_links(
                 args=[review.pk, citations[0].pk],
             )
         assert detail_url in status.content.decode()
-        assert url in vanilla_client.get(list_url).content.decode()
+        listing = vanilla_client.get(list_url).content.decode()
+        assert url in listing
 
 
 @pytest.mark.parametrize("phase", [1, 3])

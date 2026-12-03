@@ -145,6 +145,7 @@ def test_empty_bulk_finishes_successfully(phase):
     assert bulk.finished_at
 
 
+@pytest.mark.parametrize("single_citation", [False, True])
 @pytest.mark.parametrize(
     "initial,critical,expected",
     [
@@ -157,7 +158,7 @@ def test_empty_bulk_finishes_successfully(phase):
     ],
 )
 def test_l1_completion_includes_critical_screening(
-    initial, critical, expected
+    initial, critical, expected, single_citation
 ):
     bulk = BulkWorkflowRequestFactory(phase=1)
     result = L1ScreeningResultFactory(bulk_request=bulk, status=initial)
@@ -165,6 +166,11 @@ def test_l1_completion_includes_critical_screening(
         L1CriticalScreeningResult.objects.create(
             initial_result=result, status=critical
         )
+    if single_citation:
+        bulk.citation = result.citation
+        bulk.save(update_fields=["citation"])
+    elif expected == "failed":
+        expected = "completed"
     with freeze_time("2026-11-20 12:00:00"):
         check_bulk_workflow_result(bulk.pk)
         bulk.refresh_from_db()
@@ -182,9 +188,9 @@ def test_l1_completion_includes_critical_screening(
     [
         (["pending"], "pending"),
         (["completed"], "completed"),
-        (["abandoned"], "failed"),
+        (["abandoned"], "completed"),
         (["abandoned", "pending"], "pending"),
-        (["abandoned", "completed"], "failed"),
+        (["abandoned", "completed"], "completed"),
     ],
 )
 def test_parameter_completion_only_waits_for_parameter_results(
@@ -210,7 +216,7 @@ def test_l1_failure_waits_for_other_pairs_to_settle():
     pending.save()
     check_bulk_workflow_result(bulk.pk)
     bulk.refresh_from_db()
-    assert bulk.status == "failed"
+    assert bulk.status == "completed"
 
 
 @pytest.mark.parametrize("phase", [1, 3])

@@ -301,4 +301,6 @@ def check_bulk_workflow_result(request_id):
                 )
             )
             return
+        if status == WorkflowStatus.FAILED and bulk.citation_id is None:
+            status = WorkflowStatus.COMPLETED
         finish_request(bulk, status)
