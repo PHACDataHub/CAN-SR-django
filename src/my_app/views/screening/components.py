@@ -1,9 +1,9 @@
 from django.db.models import Q
-from django.utils import formats, timezone
 
 import htpy as h
 
 from proj.htpy.components import PercentFormatter
+from proj.view_util import format_timestamp
 
 from my_app.models import ScreeningResultStatus
 from my_app.queries import get_adjacent_citation_ids, get_citations_for_stage
@@ -360,8 +360,7 @@ def render_selected_option(selected_option):
 
 
 def render_answer_timestamp(timestamp):
-    local_timestamp = timezone.localtime(timestamp)
     return h.time(
         ".small.text-muted",
-        datetime=local_timestamp.isoformat(),
-    )[formats.date_format(local_timestamp, "DATETIME_FORMAT")]
+        datetime=timestamp.isoformat(),
+    )[format_timestamp(timestamp)]

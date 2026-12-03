@@ -8,6 +8,7 @@ import htpy as h
 
 from proj.form_util import FormControlMixin, SelectMixin
 from proj.text import tdt
+from proj.view_util import format_timestamp
 
 from my_app.models import BulkWorkflowRequest, Phase2CitationWorkflowRequest
 from my_app.models.workflow import WorkflowStatus
@@ -16,7 +17,6 @@ from my_app.views.screening.workflows import BulkWorkflowStatusLink
 from my_app.views.task_monitoring import (
     MonitoringListPage,
     WorkflowMonitoringLinks,
-    format_timestamp,
 )
 from shortcuts import HtpyTemplateMixin, MustPassRuleMixin
 

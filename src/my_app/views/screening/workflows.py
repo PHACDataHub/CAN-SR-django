@@ -7,7 +7,6 @@ from django.http import HttpResponse, HttpResponseRedirect
 from django.tasks import TaskResultStatus
 from django.utils import timezone
 from django.utils.decorators import method_decorator
-from django.utils.formats import date_format
 from django.views.decorators.vary import vary_on_headers
 from django.views.generic import DetailView, FormView
 
@@ -16,6 +15,7 @@ import htpy as h
 from proj.htpy.modal_component import ModalComponent
 from proj.text import tm
 from proj.util import MissingPreconditionError
+from proj.view_util import format_timestamp
 
 from my_app.models import (
     BulkWorkflowRequest,
@@ -303,10 +303,7 @@ def RecentBulkWorkflows(review, phase):
                 h.li[
                     BulkWorkflowStatusLink(
                         workflow,
-                        date_format(
-                            timezone.localtime(workflow.requested_at),
-                            "DATETIME_FORMAT",
-                        ),
+                        format_timestamp(workflow.requested_at),
                     ),
                     " · ",
                     workflow.get_status_display(),
@@ -332,8 +329,10 @@ def WorkflowStatusContent(workflow):
         citation_title,
         h.p[workflow.get_status_display()],
         h.p[workflow.error] if workflow.error else None,
-        h.p[tdt("Requested at"), ": ", str(workflow.requested_at)],
-        h.p[tdt("Finished at"), ": ", str(workflow.finished_at or "")],
+        h.p[
+            tdt("Requested at"), ": ", format_timestamp(workflow.requested_at)
+        ],
+        h.p[tdt("Finished at"), ": ", format_timestamp(workflow.finished_at)],
         h.ul[WorkflowStatusMembers(workflow)],
         WorkflowTaskCounts(workflow),
     ]
