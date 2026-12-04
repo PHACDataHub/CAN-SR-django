@@ -100,6 +100,7 @@ class Phase2CitationWorkflowRequest(WorkflowRequest):
     should_download_pdf = models.BooleanField(default=True)
     should_process_pdf = models.BooleanField(default=True)
     should_run_l2 = models.BooleanField(default=True)
+    overwrite_existing_l2 = models.BooleanField(default=True)
     current_process = models.CharField(
         max_length=20, choices=Process.choices, default=Process.NOT_STARTED
     )

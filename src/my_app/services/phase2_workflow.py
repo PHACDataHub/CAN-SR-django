@@ -141,11 +141,13 @@ class QueueBulkWorkflowService:
         should_download_pdf=True,
         should_process_pdf=True,
         should_run_l2=True,
+        overwrite_existing_l2=False,
     ):
         self.review = review
         self.requested_by = requested_by
         self.start = start
         self.end = end
+        self.overwrite_existing_l2 = should_run_l2 and overwrite_existing_l2
         self.options = {
             "should_download_pdf": should_download_pdf,
             "should_process_pdf": should_process_pdf,
@@ -187,6 +189,7 @@ class QueueBulkWorkflowService:
                         bulk_request=bulk,
                         cancellation_generation_id=bulk.cancellation_generation_id,
                         requested_by=self.requested_by,
+                        overwrite_existing_l2=self.overwrite_existing_l2,
                         **self.options,
                     )
                     for citation in citations
@@ -376,16 +379,16 @@ class CheckCitationWorkflowService:
     def start_l2_screening(self):
         workflow = self.workflow
         questions = screening_questions(self.citation.dataset.review_id, True)
-        EnqueueL2ScreeningService(
+        results = EnqueueL2ScreeningService(
             rows=[self.citation],
             questions=questions,
-            overwrite_existing=True,
+            overwrite_existing=workflow.overwrite_existing_l2,
             workflow_request=workflow,
             task_priority=self.next_stage_priority(),
         ).perform()
         workflow.current_process = self.Process.L2
         workflow.save(update_fields=["current_process"])
-        return len(questions)
+        return len(results)
 
 
 def check_citation_workflow_result(request_id):

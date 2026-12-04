@@ -58,6 +58,29 @@ class BulkWorkflowForm(StandardFormMixin, forms.Form):
     )
 
 
+RERUN_RESULTS_HELP = tdt(
+    "Deletes existing results. Useful if using a new LLM model or new questions"
+)
+
+
+class BulkResultsWorkflowForm(BulkWorkflowForm):
+    overwrite_existing = forms.BooleanField(
+        label=tdt("Re-run L1 screening for existing results"),
+        help_text=RERUN_RESULTS_HELP,
+        required=False,
+        initial=False,
+    )
+
+
+class BulkParametersWorkflowForm(BulkResultsWorkflowForm):
+    overwrite_existing = forms.BooleanField(
+        label=tdt("Re-run parameter extraction for existing results"),
+        help_text=RERUN_RESULTS_HELP,
+        required=False,
+        initial=False,
+    )
+
+
 class WorkflowTemplate(BasePageTemplate):
     def content(self):
         phase = BulkWorkflowRequest.Phase(self.context["phase"])
@@ -70,23 +93,27 @@ class WorkflowTemplate(BasePageTemplate):
         if phase == BulkWorkflowRequest.Phase.L1:
             description = tdt("Run L1 screening for citations in this review.")
             details = tdt(
-                "Each question runs initial screening followed by critical screening. Previous L1 screening results are replaced."
+                "Each question runs initial screening followed by critical screening."
             )
         elif phase == BulkWorkflowRequest.Phase.PARAMETERS:
             description = tdt(
                 "Run parameter extraction for citations whose L2 overall status is included."
             )
             details = tdt(
-                "Text and figure extraction must already be complete. One extraction runs per citation and parameter, without critical screening. Previous parameter results are replaced."
+                "Text and figure extraction must already be complete. One extraction runs per citation and parameter, without critical screening."
             )
         else:
             description = tdt(
                 "Run phase 2 for citations whose L1 overall status is included."
             )
             details = tdt(
-                "Processes run in order: download missing PDFs, process PDFs, then L2 screening. Existing PDF extraction results are reused. L2 screening replaces previous screening results."
+                "Processes run in order: download missing PDFs, process PDFs, then L2 screening. Existing PDF extraction results are reused."
             )
         citation = self.context.get("citation")
+        if citation is not None and phase == BulkWorkflowRequest.Phase.L2:
+            details = tdt(
+                "Processes run in order: download missing PDFs, process PDFs, then L2 screening. Existing PDF extraction results are reused. L2 screening replaces previous screening results."
+            )
         range_help = None
         if citation is None:
             range_help = h.p[
@@ -132,6 +159,8 @@ class WorkflowLaunchView(MustAccessReviewMixin, HtpyTemplateMixin, FormView):
 
 
 class BulkResultsWorkflowView(WorkflowLaunchView):
+    form_class = BulkResultsWorkflowForm
+
     def queue(self, options):
         return QueueBulkResultsService(
             self.review, self.phase, requested_by=self.request.user, **options
@@ -150,6 +179,7 @@ class BulkPhase1WorkflowView(BulkResultsWorkflowView):
 
 @route("/reviews/<int:review_id>/phase-3/", name="phase3_bulk_workflow")
 class BulkPhase3WorkflowView(BulkResultsWorkflowView):
+    form_class = BulkParametersWorkflowForm
     phase = BulkWorkflowRequest.Phase.PARAMETERS
 
     def status_url(self, workflow):

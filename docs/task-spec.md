@@ -121,7 +121,7 @@ Bulk-layer behavior:
 - Request/result rows are prepared in batches and tasks are dispatched after commit. Phase 2 citations advance independently; a slow citation does not hold up other citations' next steps.
 - Bulk requests complete once all required work is terminal, including empty batches and batches with failed citations. Individual citation outcomes remain visible. Requests launched for a specific citation can fail once its required work settles. Explicit workflow cancellation still marks the request canceled.
 - L1/L2 initial results marked `abandoned` need no critical result. A completed initial result requires a completed or abandoned critical result. A missing or pending critical result keeps the workflow pending. An abandoned result makes that citation's outcome failed after its required work settles.
-- Screening and parameter runs replace previous results for the selected citation/question or citation/parameter pairs. Request records preserve request/status information, not historical answers. Question changes and deleted results during a run are not specially accommodated; no question snapshot or expected count is stored.
+- Bulk screening and parameter runs skip citation/question or citation/parameter pairs with existing results by default. Selecting the re-run option replaces existing results for those pairs. Individual citation runs replace existing results. Request records preserve request/status information, not historical answers. Question changes and deleted results during a run are not specially accommodated; no question snapshot or expected count is stored.
 
 Queue entrypoints: `services.bulk_workflow.QueueBulkResultsService` handles phases 1/3; `services.phase2_workflow.QueueBulkWorkflowService` handles phase 2. Review-authorized launch/status endpoints exist for each phase, plus a citation-scoped phase 2 endpoint.
 
@@ -139,6 +139,7 @@ Queue entrypoints: `services.bulk_workflow.QueueBulkResultsService` handles phas
 | `should_download_pdf` | Whether to download a missing PDF; defaults to true. |
 | `should_process_pdf` | Whether to queue missing text/figure extraction; defaults to true. |
 | `should_run_l2` | Whether to run L2 initial/critical screening; defaults to true. |
+| `overwrite_existing_l2` | Whether to replace existing L2 results when screening runs. Defaults to false for bulk launches and true for individual requests and requests created before this option. |
 | `current_process` | Most recently started process: `not_started` (default), `download_pdf`, `process_pdf`, or `l2`. Terminal outcome is stored in `status`, not this field. |
 | `status` | `pending` (default), `completed`, `failed`, or `canceled`. |
 | `requested_by` | Optional user FK. |
@@ -155,7 +156,7 @@ Selected processes always run in this order. Users can omit steps, but downstrea
 
 1. **PDF download.** Skip if a PDF is already attached. Otherwise, call `QueueDoiPdfService` and wait for its request to be fulfilled. A missing/invalid DOI or a failed/canceled download fails the citation workflow. An already-pending download is rejected without duplication or reuse. A previously finished download request can be reset and queued again when the PDF is missing.
 2. **PDF processing.** Require an attached document. Queue missing text and figure extraction as independent, parallel tasks. Reuse completed or pending results. Failed results cause the workflow to fail after both extractions settle. Queue each missing or canceled extraction.
-3. **L2 screening.** Use the current active, enabled L2 questions. Replace previous screening results and queue an initial → critical chain per question. Wait for every linked initial/required critical result to settle. Abandoned results fail the workflow; screening inclusion/exclusion does not affect execution status.
+3. **L2 screening.** Use the current active, enabled L2 questions. Queue an initial → critical chain per question without an existing result, or replace existing results and queue all questions if `overwrite_existing_l2` is true. Wait for every linked initial/required critical result to settle. Abandoned results fail the workflow; screening inclusion/exclusion does not affect execution status.
 
 After the last selected process succeeds, the checker marks the citation request completed. A failure stops later processes for that citation; other citation workflows continue.
 

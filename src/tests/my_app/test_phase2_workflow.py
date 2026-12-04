@@ -814,3 +814,40 @@ def test_two_citation_workflows_share_document_extractions(
     first.refresh_from_db()
     second.refresh_from_db()
     assert first.status == second.status == "completed"
+
+
+@pytest.mark.parametrize("rerun", [False, True])
+def test_bulk_l2_replaces_existing_results_only_when_requested(
+    rerun, vanilla_client
+):
+    citation, question, _ = screening_context()
+    review = citation.dataset.review
+    l1_question = L1ScreeningQuestionFactory(review=review)
+    include = L1ScreeningQuestionOptionFactory(
+        question=l1_question, screening_action=ScreeningActions.ScreenIn
+    )
+    L1HumanAnswerFactory(
+        citation=citation, question=l1_question, selected_option=include
+    )
+    existing = L2ScreeningResultFactory(
+        citation=citation, question=question, status="completed"
+    )
+    missing_question = L2ScreeningQuestionFactory(review=review)
+    L2ScreeningQuestionOptionFactory(question=missing_question)
+    data = {"should_run_l2": "on"}
+    if rerun:
+        data["overwrite_existing_l2"] = "on"
+    url = reverse("phase2_bulk_workflow", args=[review.pk])
+    with patch_rules(can_access_review=True):
+        response = vanilla_client.post(url, data)
+
+    assert response.status_code == 302
+    workflow = Phase2CitationWorkflowRequest.objects.get(citation=citation)
+    check_citation_workflow_result(workflow.pk)
+    assert workflow.screening_results.filter(
+        question=missing_question
+    ).exists()
+    assert (
+        workflow.screening_results.filter(question=question).exists() == rerun
+    )
+    assert L2ScreeningResult.objects.filter(pk=existing.pk).exists() != rerun

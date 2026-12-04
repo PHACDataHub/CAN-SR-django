@@ -270,3 +270,8 @@ table.table--framework-table .table-cell-content {
     max-width: 24rem;
     overflow-wrap: anywhere;
 }
+
+/* Indent the L2 re-run option under its screening step. */
+label.row:has(.l2-rerun-checkbox) {
+    padding-inline-start: 1.5rem;
+}

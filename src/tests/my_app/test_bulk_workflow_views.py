@@ -12,6 +12,8 @@ from my_app.model_factories import (
     L1HumanAnswerFactory,
     L1ScreeningQuestionFactory,
     L1ScreeningQuestionOptionFactory,
+    L1ScreeningResultFactory,
+    ParameterExtractionResultFactory,
 )
 from my_app.models import (
     BulkWorkflowRequest,
@@ -286,3 +288,29 @@ def test_screening_list_shows_recent_completed_bulk_runs(vanilla_client):
         in response.content.decode()
     )
     assert status_url(1, review, expired) not in response.content.decode()
+
+
+@pytest.mark.parametrize(
+    "phase,result_factory",
+    [(1, L1ScreeningResultFactory), (3, ParameterExtractionResultFactory)],
+)
+@pytest.mark.parametrize("rerun", [False, True])
+def test_bulk_launch_replaces_existing_results_only_when_requested(
+    phase, result_factory, rerun, vanilla_client
+):
+    review, citations, question, _ = bulk_context(phase)
+    existing = result_factory(
+        citation=citations[0], question=question, status="completed"
+    )
+    data = {}
+    if rerun:
+        data["overwrite_existing"] = "on"
+    with patch_rules(can_access_review=True):
+        response = vanilla_client.post(launch_url(phase, review), data)
+
+    assert response.status_code == 302
+    bulk = BulkWorkflowRequest.objects.get(review=review, phase=phase)
+    results = bulk.l1_results if phase == 1 else bulk.parameter_results
+    assert results.filter(citation=citations[1]).exists()
+    assert results.filter(citation=citations[0]).exists() == rerun
+    assert type(existing).objects.filter(pk=existing.pk).exists() != rerun

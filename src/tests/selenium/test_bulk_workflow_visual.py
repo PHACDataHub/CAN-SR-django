@@ -39,8 +39,16 @@ def status_url(phase, review, bulk):
     return reverse("phase3_bulk_workflow_status", args=[review.pk, bulk.pk])
 
 
-@pytest.mark.parametrize("phase", [1, 3])
-@pytest.mark.parametrize("case", ["ready", "unconfigured"])
+@pytest.mark.parametrize(
+    "phase,case",
+    [
+        (1, "ready"),
+        (2, "ready"),
+        (3, "ready"),
+        (1, "unconfigured"),
+        (3, "unconfigured"),
+    ],
+)
 def test_bulk_launch_screenshots(
     live_server,
     driver,
@@ -54,11 +62,26 @@ def test_bulk_launch_screenshots(
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support.ui import WebDriverWait
 
-    review, _, definition, _ = bulk_context(phase)
+    review, _, definition, _ = bulk_context(1 if phase == 2 else phase)
     if case == "unconfigured":
         definition.soft_delete()
     force_login(admin_user)
     driver.get(live_server.url + launch_url(phase, review))
+    checkbox_name = "overwrite_existing"
+    if phase == 2:
+        checkbox_name = "overwrite_existing_l2"
+        for name in (
+            "should_download_pdf",
+            "should_process_pdf",
+            "should_run_l2",
+        ):
+            assert driver.find_element(By.NAME, name).is_selected()
+    checkbox = driver.find_element(By.NAME, checkbox_name)
+    assert not checkbox.is_selected()
+    assert (
+        "Deletes existing results. Useful if using a new LLM model or new questions"
+        in checkbox.find_element(By.XPATH, "ancestor::label").text
+    )
     if case == "unconfigured":
         driver.find_element(By.CSS_SELECTOR, "button[type='submit']").click()
         WebDriverWait(driver, 10).until(
