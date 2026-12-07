@@ -22,6 +22,33 @@ let viewerInitializing = false;
 const pageViewports = new Map();
 let selectedEvidenceHighlights = [];
 
+const scrollPositions = new WeakMap();
+
+// Moving the preserved viewer during a swap can disturb both scroll positions.
+document.body.addEventListener('htmx:beforeSwap', (event) => {
+    const {target, shouldSwap, xhr} = event.detail;
+    if (shouldSwap && scrollElement && target.contains(scrollElement)) {
+        scrollPositions.set(xhr, {
+            viewer: {
+                top: scrollElement.scrollTop,
+                left: scrollElement.scrollLeft,
+                behavior: 'instant',
+            },
+            page: {top: window.scrollY, left: window.scrollX, behavior: 'instant'},
+        });
+    }
+});
+
+document.body.addEventListener('htmx:afterSwap', (event) => {
+    const {xhr} = event.detail;
+    const position = scrollPositions.get(xhr);
+    if (position && scrollElement.isConnected) {
+        scrollElement.scrollTo(position.viewer);
+        window.scrollTo(position.page);
+        scrollPositions.delete(xhr);
+    }
+});
+
 document.body.addEventListener('htmx:afterSettle', (event) => {
     if (event.detail.elt?.id === 'workflow-detail-component') {
         args = pdfViewerArgs();
