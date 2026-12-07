@@ -1,8 +1,11 @@
 from dataclasses import dataclass
 
+from django import forms
+
 import htpy as h
 
 from my_app.models import Citation, CitationStatus, L2ScreeningQuestion, Review
+from my_app.models.citation import CITATION_HAS_PDF
 from my_app.models.workflow import BulkWorkflowRequest
 from my_app.queries import (
     L2ScreeningStatusFetcher,
@@ -25,6 +28,7 @@ from my_app.views.screening.document_util_components import (
     DocumentCitationListView,
 )
 from my_app.views.screening.filters import (
+    ScreeningFilterForm,
     ScreeningFilterMixin,
     ScreeningFilters,
 )
@@ -210,8 +214,30 @@ class L2ScreeningPageTemplate(BasePageTemplate):
         )
 
 
+class L2ScreeningFilterForm(ScreeningFilterForm):
+    pdf_status = forms.ChoiceField(
+        label=tdt("PDF status"),
+        required=False,
+        choices=[
+            ("", tdt("All")),
+            ("missing", tdt("Missing")),
+            ("downloaded", tdt("Downloaded")),
+        ],
+    )
+
+    def filter_queryset(self, citations, stage):
+        citations = super().filter_queryset(citations, stage)
+        pdf_status = self.cleaned_data.get("pdf_status")
+        if pdf_status == "missing":
+            return citations.exclude(CITATION_HAS_PDF)
+        if pdf_status == "downloaded":
+            return citations.filter(CITATION_HAS_PDF)
+        return citations
+
+
 class L2ScreeningBaseView(ScreeningFilterMixin, DocumentCitationListView):
     stage = ReviewStage.L2_SCREENING
+    filter_form_class = L2ScreeningFilterForm
 
     def get_queryset(self):
         return super().get_queryset().add_l2_progress()

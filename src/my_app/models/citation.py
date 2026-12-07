@@ -53,6 +53,9 @@ class CitationStatus(models.TextChoices):
     Ambiguous = ("ambiguous", tdt("Ambiguous"))
 
 
+CITATION_HAS_PDF = Q(document__file__isnull=False) & ~Q(document__file="")
+
+
 class CitationQuerySet(models.QuerySet):
     def _annotate_progress(
         self, questions, result_model, *, screening, milestones=()
@@ -89,7 +92,7 @@ class CitationQuerySet(models.QuerySet):
         )
 
     def add_l2_progress(self):
-        has_pdf = Q(document__file__isnull=False) & ~Q(document__file="")
+        has_pdf = CITATION_HAS_PDF
         processed = has_pdf & Q(
             document__text_extraction_result__status=TextExtractionStatus.COMPLETED,
             document__figure_extraction_result__status=FigureExtractionStatus.COMPLETED,
