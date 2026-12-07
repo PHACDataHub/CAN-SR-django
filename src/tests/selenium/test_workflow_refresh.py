@@ -65,10 +65,29 @@ def test_detail_updates_preserve_pdf_and_open_form(
         driver.get(live_server.url + url)
         driver.execute_script(
             """
-            window.originalPdf = document.getElementById('citation-pdf-pages');
             document.getElementById('modal-slot').innerHTML =
                 '<form><input id="unsaved-answer" value="Unsaved answer"></form>';
             window.originalInput = document.getElementById('unsaved-answer');
+
+            window.originalPdf = document.getElementById('citation-pdf-pages');
+            if (window.originalPdf) {
+                const page = document.createElement('div');
+                page.style.height = '300vh';
+                window.originalPdf.append(page);
+                window.originalPdf.parentElement.scrollTop = 300;
+
+                const spacer = document.createElement('div');
+                spacer.style.height = '120vh';
+                document.body.append(spacer);
+                const viewerBottom = document.getElementById('citation-pdf-viewer')
+                    .getBoundingClientRect().bottom;
+                window.scrollTo({top: window.scrollY + viewerBottom + 20, behavior: 'instant'});
+                window.originalPageScroll = window.scrollY;
+                // Simulate the viewport jump even when the browser preserves scroll.
+                document.body.addEventListener('htmx:beforeSwap', () => {
+                    window.scrollTo({top: 0, behavior: 'instant'});
+                }, {once: true});
+            }
         """
         )
         result.status = ScreeningResultStatus.COMPLETED
@@ -76,7 +95,10 @@ def test_detail_updates_preserve_pdf_and_open_form(
         result.save()
         answer_factory(citation=citation, question=result.question)
         if not polling:
-            click_refresh(driver)
+            # Trigger the refresh without Selenium scrolling the button into view.
+            driver.execute_script(
+                "document.getElementById('refresh-button').click();"
+            )
         WebDriverWait(driver, 12).until(
             lambda browser: "Worker finished this result"
             in browser.find_element(
@@ -89,6 +111,18 @@ def test_detail_updates_preserve_pdf_and_open_form(
             ).get_attribute("aria-valuenow")
             == "100"
         )
+        if stage != "l1":
+            page_scroll, original_page_scroll, pdf_scroll = (
+                driver.execute_script(
+                    """
+                return [window.scrollY, window.originalPageScroll,
+                    window.originalPdf.parentElement.scrollTop];
+                """
+                )
+            )
+            assert original_page_scroll > 0
+            assert page_scroll == original_page_scroll
+            assert pdf_scroll == 300
         assert driver.execute_script(
             """
             return window.originalPdf === document.getElementById('citation-pdf-pages')
