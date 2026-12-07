@@ -34,8 +34,6 @@ TABLE_ROUTES = [
     "citation_table",
     "l1_ai_answer_table",
     "l2_ai_answer_table",
-    "l1_human_answer_table",
-    "l2_human_answer_table",
 ]
 
 
@@ -169,8 +167,6 @@ def test_pagination_preserves_multiple_selections(vanilla_client):
     [
         ("l1_ai_answer_table", L1ScreeningResultFactory),
         ("l2_ai_answer_table", L2ScreeningResultFactory),
-        ("l1_human_answer_table", L1HumanAnswerFactory),
-        ("l2_human_answer_table", L2HumanAnswerFactory),
     ],
 )
 def test_answer_tables_are_review_scoped(vanilla_client, route, factory):
@@ -222,6 +218,65 @@ def test_joined_ai_and_human_answer_fields(vanilla_client):
         )
         in content
     )
+
+
+@pytest.mark.parametrize(
+    "stage,result_factory,answer_factory",
+    [
+        ("l1", L1ScreeningResultFactory, L1HumanAnswerFactory),
+        ("l2", L2ScreeningResultFactory, L2HumanAnswerFactory),
+    ],
+)
+def test_answer_table_keeps_human_only_rows_and_timestamps(
+    vanilla_client, stage, result_factory, answer_factory
+):
+    first = CitationFactory(title="A")
+    second = CitationFactory(dataset=first.dataset, title="Z")
+    with freeze_time("2026-01-01"):
+        result = result_factory(citation=first)
+    with freeze_time("2026-01-02"):
+        matched = answer_factory(citation=first, question=result.question)
+    with freeze_time("2026-01-03"):
+        answer = answer_factory(
+            citation=second,
+            question=result.question,
+            notes="Human-only review notes",
+        )
+    answer_factory(citation=first)
+    url = reverse(f"{stage}_ai_answer_table", args=[first.dataset.review_id])
+    params = {
+        "sort_form-column": "human_updated_at",
+        "sort_form-direction": "desc",
+        "filter_form_question-question": result.question_id,
+    }
+    with patch_rules(can_access_review=True):
+        response = vanilla_client.get(url, params)
+        by_title = vanilla_client.get(
+            url,
+            {
+                **params,
+                "sort_form-column": "title",
+                "sort_form-direction": "asc",
+            },
+        )
+        removed = vanilla_client.get(
+            f"/reviews/{first.dataset.review_id}/tables/{stage}-human-answers/"
+        )
+
+    assert response.status_code == 200
+    assert removed.status_code == 404
+    rows = list(response.context["page_obj"])
+    assert [row.citation_id for row in rows] == [second.pk, first.pk]
+    assert [row.human_updated_at for row in rows] == [
+        answer.updated_at,
+        matched.updated_at,
+    ]
+    assert [row.ai_updated_at for row in rows] == [None, result.updated_at]
+    assert b"Human-only review notes" in response.content
+    assert [row.citation_id for row in by_title.context["page_obj"]] == [
+        first.pk,
+        second.pk,
+    ]
 
 
 def test_answer_loading_is_batched():

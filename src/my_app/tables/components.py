@@ -15,23 +15,13 @@ def TableNavigation(review):
                 ],
                 h.li(".list-inline-item")[
                     h.a(href=reverse("l1_ai_answer_table", args=[review.pk]))[
-                        tdt("L1 AI answers")
+                        tdt("L1 answers")
                     ]
                 ],
                 h.li(".list-inline-item")[
                     h.a(href=reverse("l2_ai_answer_table", args=[review.pk]))[
-                        tdt("L2 AI answers")
+                        tdt("L2 answers")
                     ]
-                ],
-                h.li(".list-inline-item")[
-                    h.a(
-                        href=reverse("l1_human_answer_table", args=[review.pk])
-                    )[tdt("L1 human answers")]
-                ],
-                h.li(".list-inline-item")[
-                    h.a(
-                        href=reverse("l2_human_answer_table", args=[review.pk])
-                    )[tdt("L2 human answers")]
                 ],
             ]
         ],
