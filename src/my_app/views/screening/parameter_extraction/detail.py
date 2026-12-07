@@ -19,4 +19,7 @@ class ParameterExtractionPdfPage(BaseParameterExtractionPdfPage):
     name="parameter_extraction_citation_detail",
 )
 class ParameterExtractionPdfView(DocumentCitationDetailView):
+    def get_queryset(self):
+        return super().get_queryset().add_parameter_progress()
+
     template_component = ParameterExtractionPdfPage

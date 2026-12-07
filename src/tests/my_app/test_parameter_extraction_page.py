@@ -119,7 +119,7 @@ def test_parameter_extraction_component_view_renders(vanilla_client):
     assert "parameter-extraction-component" in body
     assert "parameter-extraction-progress-panel" in body
     assert "Progress" in body
-    assert "Completed" in body
+    assert "All parameters extracted" in body
 
 
 def test_parameter_extraction_row_details_view_renders_pdf_and_results(

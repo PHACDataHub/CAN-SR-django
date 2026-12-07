@@ -9,6 +9,7 @@ from my_app.queries import (
 from my_app.router import route
 from my_app.views.screening.components import CitationScreeningProgressNav
 from my_app.views.screening.l1.list import CitationRowL1StatusBadge
+from my_app.views.screening.progress import L1_PROGRESS, CitationPhaseProgress
 from my_app.views.screening.question_panels import QuestionPanels
 from my_app.views.screening.refresh import (
     WorkflowRefreshButton,
@@ -31,6 +32,12 @@ def render_l1_screening_control(citation_row, review, status_fetcher=None):
         status_fetcher = L1ScreeningStatusFetcher.get_instance()
 
     status = status_fetcher.get(citation_row.id)
+    screening_status = None
+    if status is not ScreeningResultStatus.COMPLETED:
+        screening_status = h.div[
+            h.span(".text-muted.me-1")[tdt("L1 screening")],
+            CitationRowL1StatusBadge(citation_row),
+        ]
     screen_button = None
     if status is ScreeningResultStatus.NOT_STARTED:
         screen_button = h.button(
@@ -50,10 +57,7 @@ def render_l1_screening_control(citation_row, review, status_fetcher=None):
         ".l1-citation-screening-control.d-flex.flex-wrap.align-items-center.gap-2",
         id=l1_screening_control_id(citation_row),
     )[
-        h.div[
-            h.span(".text-muted.me-1")[tdt("L1 screening")],
-            CitationRowL1StatusBadge(citation_row),
-        ],
+        screening_status,
         screen_button,
     ]
 
@@ -111,6 +115,7 @@ class L1CitationScreeningPage(BasePageTemplate):
                     progress_stats=get_l1_screening_progress_stats(review.id),
                     nav_label=tdt("L1 citation navigation"),
                 ),
+                CitationPhaseProgress(self.citation_row, L1_PROGRESS),
                 h.div(".row.g-4", hx_sync="body:replace")[
                     h.div(".col-lg-8")[self.render_citation_panel()],
                     h.div(".col-lg-4")[
@@ -226,6 +231,7 @@ class L1CitationScreeningView(
     def get_queryset(self):
         return (
             Citation.objects.filter(dataset__review=self.review)
+            .add_l1_progress()
             .select_related("dataset")
             .prefetch_related("dataset__screening_columns")
             .order_by("order", "id")

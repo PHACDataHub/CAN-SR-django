@@ -28,7 +28,12 @@ from my_app.views.screening.filters import (
     ScreeningFilterMixin,
     ScreeningFilters,
 )
-from my_app.views.screening.l2.components import L2ScreeningBadge
+from my_app.views.screening.l2.components import L2ScreeningStatus
+from my_app.views.screening.progress import (
+    L2_PROGRESS,
+    CitationPhaseProgressText,
+    PhaseProgressSummary,
+)
 from my_app.views.screening.refresh import workflow_refresh_attrs
 from my_app.views.screening.workflows import RecentBulkWorkflows
 from my_app.views.view_utils import (
@@ -48,10 +53,8 @@ def CitationRowDisplay(citation_row: Citation, review: Review, status_fetcher):
     return DocumentWorkflowCitationRow(
         citation_row,
         row_id=f"l2-screening-row-{citation_row.id}",
-        workflow_status=h.div[
-            h.span(".text-muted.me-1")[tdt("L2 screening")],
-            L2ScreeningBadge(citation_row, status_fetcher),
-        ],
+        phase_progress=CitationPhaseProgressText(citation_row, L2_PROGRESS),
+        workflow_status=L2ScreeningStatus(citation_row, status_fetcher),
         actions=[
             h.a(
                 ".btn.btn-outline-primary",
@@ -135,6 +138,9 @@ class L2ScreeningComponent:
     def render_progress_panel(self):
         return WorkflowProgressPanel(
             "l2-screening-progress-panel",
+            phase_progress=PhaseProgressSummary(
+                self.citation_rows.add_l2_progress(), L2_PROGRESS
+            ),
             metrics=[
                 (tdt("Total citations"), self.total_citations),
                 (
@@ -206,6 +212,10 @@ class L2ScreeningPageTemplate(BasePageTemplate):
 
 class L2ScreeningBaseView(ScreeningFilterMixin, DocumentCitationListView):
     stage = ReviewStage.L2_SCREENING
+
+    def get_queryset(self):
+        return super().get_queryset().add_l2_progress()
+
     screening_stage = "l2"
 
 

@@ -2,7 +2,7 @@ from datetime import timedelta
 from itertools import groupby
 
 from django import forms
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.http import HttpResponse, HttpResponseRedirect
 from django.tasks import TaskResultStatus
 from django.utils import timezone
@@ -19,6 +19,7 @@ from proj.view_util import format_timestamp
 
 from my_app.models import (
     BulkWorkflowRequest,
+    Citation,
     Phase2CitationWorkflowRequest,
     Phase2TaskLink,
     ScreeningStep,
@@ -29,6 +30,12 @@ from my_app.services.bulk_workflow import (
     QueueBulkResultsService,
     parameter_status,
     screening_status,
+)
+from my_app.views.screening.progress import (
+    L1_PROGRESS,
+    L2_PROGRESS,
+    PARAMETER_PROGRESS,
+    PhaseProgressSummary,
 )
 from my_app.views.view_utils import MustAccessReviewMixin
 from shortcuts import (
@@ -243,9 +250,7 @@ def WorkflowTaskCounts(workflow):
     ]
 
 
-def WorkflowStatusMembers(workflow):
-    if not isinstance(workflow, BulkWorkflowRequest):
-        return []
+def WorkflowStatusMembers(workflow, phase_statuses):
     if workflow.phase == BulkWorkflowRequest.Phase.L2:
         return [
             h.li[
@@ -257,8 +262,12 @@ def WorkflowStatusMembers(workflow):
                 )[child.citation.display_title],
                 ": ",
                 child.get_status_display(),
+                " - ",
+                phase_statuses[child.citation_id],
             ]
-            for child in workflow.citation_requests.select_related("citation")
+            for child in workflow.citation_requests.filter(
+                citation_id__in=phase_statuses
+            ).select_related("citation")
         ]
     if workflow.phase == BulkWorkflowRequest.Phase.L1:
         results = workflow.l1_results.select_related(
@@ -268,7 +277,7 @@ def WorkflowStatusMembers(workflow):
         results = workflow.parameter_results.select_related("citation")
     members = []
     for citation_id, group in groupby(
-        results.order_by("citation_id"),
+        results.filter(citation_id__in=phase_statuses).order_by("citation_id"),
         key=lambda result: result.citation_id,
     ):
         rows = list(group)
@@ -289,6 +298,8 @@ def WorkflowStatusMembers(workflow):
                 h.a(href=url)[rows[0].citation.display_title],
                 ": ",
                 status.label,
+                " - ",
+                phase_statuses[citation_id],
             ]
         )
     return members
@@ -351,10 +362,40 @@ def WorkflowStatusTitle(workflow):
     return tdt("{phase} workflow status").format(phase=phase.label)
 
 
+def bulk_workflow_citation_progress(workflow):
+    citations = Citation.objects.filter(dataset__review_id=workflow.review_id)
+    member = Q(pk=workflow.citation_id)
+    if workflow.phase == BulkWorkflowRequest.Phase.L1:
+        member |= Q(pk__in=workflow.l1_results.values("citation_id"))
+        member |= Q(pk__in=workflow.phase1_task_links.values("citation_id"))
+        return citations.filter(member).add_l1_progress(), L1_PROGRESS
+    if workflow.phase == BulkWorkflowRequest.Phase.L2:
+        member |= Q(pk__in=workflow.citation_requests.values("citation_id"))
+        return citations.filter(member).add_l2_progress(), L2_PROGRESS
+    member |= Q(pk__in=workflow.parameter_results.values("citation_id"))
+    member |= Q(pk__in=workflow.phase3_task_links.values("citation_id"))
+    return (
+        citations.filter(member).add_parameter_progress(),
+        PARAMETER_PROGRESS,
+    )
+
+
 def WorkflowStatusContent(workflow):
     citation_title = None
     if workflow.citation_id:
         citation_title = h.p[workflow.citation.display_title]
+    phase_progress = None
+    members = []
+    if isinstance(workflow, BulkWorkflowRequest):
+        citations, labels = bulk_workflow_citation_progress(workflow)
+        phase_progress = PhaseProgressSummary(citations, labels)
+        phase_statuses = {
+            citation_id: labels[step]
+            for citation_id, step in citations.order_by().values_list(
+                "pk", "phase_progress"
+            )
+        }
+        members = WorkflowStatusMembers(workflow, phase_statuses)
     return h.fragment[
         citation_title,
         h.p[workflow.get_status_display()],
@@ -363,7 +404,8 @@ def WorkflowStatusContent(workflow):
             tdt("Requested at"), ": ", format_timestamp(workflow.requested_at)
         ],
         h.p[tdt("Finished at"), ": ", format_timestamp(workflow.finished_at)],
-        h.ul[WorkflowStatusMembers(workflow)],
+        phase_progress,
+        h.ul[members],
         WorkflowTaskCounts(workflow),
     ]
 

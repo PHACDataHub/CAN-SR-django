@@ -101,7 +101,9 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
     panel = soup_from_str(response.content).find(id=panel_id)
     metrics = {
         label.get_text(): value.get_text()
-        for label, value in zip(panel.select("dt"), panel.select("dd"))
+        for label, value in zip(
+            panel.select(":scope > dl > dt"), panel.select(":scope > dl > dd")
+        )
     }
     statistics_button = panel.find("button", string="Detailed statistics")
     if stage == "parameter_extraction":
@@ -118,7 +120,31 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
                 "l2_screening_statistics", args=[review.id]
             )
     assert metrics["Total citations"] == "3"
-    assert not panel.select('[role="progressbar"]')
+    summary = panel.select_one(".phase-progress-summary")
+    counts = {
+        label.get_text(): value.get_text()
+        for label, value in zip(summary.select("dt"), summary.select("dd"))
+    }
+    expected_counts = {
+        "l1": {
+            "Not started": "2",
+            "Partially screened": "1",
+            "Fully screened": "0",
+        },
+        "l2": {
+            "Not started": "1",
+            "PDF available": "0",
+            "PDF processed": "0",
+            "Partially screened": "1",
+            "Fully screened": "0",
+        },
+        "parameter_extraction": {
+            "Not started": "1",
+            "Parameters partially extracted": "0",
+            "All parameters extracted": "0",
+        },
+    }
+    assert counts == expected_counts[stage]
     if stage != "l1":
         assert metrics["Screened-in citations from L1"] == "2"
     if stage == "parameter_extraction":

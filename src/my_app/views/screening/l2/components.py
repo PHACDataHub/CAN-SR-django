@@ -1,12 +1,12 @@
 from my_app.models import Citation
-from my_app.views.screening.components import Badge
-from my_app.views.screening.util import BADGE_CLASSES
+from my_app.views.screening.components import WorkflowStatusIndicator
+from shortcuts import tdt
 
 
-def L2ScreeningBadge(citation_row: Citation, status_fetcher):
+def L2ScreeningStatus(citation_row: Citation, status_fetcher):
     status = status_fetcher.get(citation_row.id)
-    return Badge(
-        status.label,
-        BADGE_CLASSES[status],
+    return WorkflowStatusIndicator(
+        tdt("L2 screening"),
+        status,
         badge_id=f"l2-screening-row-status-{citation_row.id}",
     )
