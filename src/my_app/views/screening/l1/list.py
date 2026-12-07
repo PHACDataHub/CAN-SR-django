@@ -159,10 +159,6 @@ class L1ScreeningComponent:
         return list(self.page_obj.object_list)
 
     @cached_property
-    def page_row_ids(self):
-        return [row.id for row in self.page_rows]
-
-    @cached_property
     def screening_question_count(self):
         return L1ScreeningQuestion.active_objects.filter(
             review=self.review, disable_screening=False
@@ -171,12 +167,6 @@ class L1ScreeningComponent:
     @cached_property
     def total_citations(self):
         return Citation.objects.filter(dataset__review=self.review).count()
-
-    @cached_property
-    def status_fetcher(self):
-        fetcher = L1ScreeningStatusFetcher.get_instance()
-        fetcher.prefetch_keys(self.page_row_ids)
-        return fetcher
 
     def render(self):
         return h.div(
@@ -212,6 +202,8 @@ class L1ScreeningComponent:
         )
 
     def render_citations_panel(self):
+        fetcher = L1ScreeningStatusFetcher.get_instance()
+        fetcher.prefetch_keys([row.id for row in self.page_rows])
         rows = [CitationRowDisplay(row, self.review) for row in self.page_rows]
         return PaginatedCitationPanel(
             component_id="l1-screening-component",
