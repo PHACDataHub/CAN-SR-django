@@ -147,9 +147,9 @@ class L2PdfScreeningPage(BasePageTemplate):
         )[tdt("Re-screen")]
 
     def render_results_panel(self, citation_row):
-        return QuestionPanels(
-            citation_row, self.review, self.request.user, "l2"
-        ).render(tdt("L2 screening results"))
+        return QuestionPanels(citation_row, self.review, "l2").render(
+            tdt("L2 screening results")
+        )
 
     def render_workflow_details_link(self):
         try:

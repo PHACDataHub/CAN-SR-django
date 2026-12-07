@@ -65,6 +65,7 @@ class CitationQueryResult(models.Model):
 class HumanAnswer(models.Model):
     class Meta:
         abstract = True
+        unique_together = ("citation", "question")
 
     citation = models.ForeignKey("Citation", on_delete=models.CASCADE)
     user = models.ForeignKey(

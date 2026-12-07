@@ -1,7 +1,3 @@
-from datetime import timedelta
-
-from django.utils import timezone
-
 import pytest
 
 from my_app.model_factories import (
@@ -220,9 +216,7 @@ def test_screening_metrics_ignore_deleted_and_disabled_records(
 
 
 @pytest.mark.parametrize("stage_factories", STAGE_FACTORIES)
-def test_screening_metrics_use_most_recent_eligible_human_answer(
-    stage_factories,
-):
+def test_screening_metrics_follow_edits_to_the_human_answer(stage_factories):
     stage, question_factory, option_factory, result_factory, human_factory = (
         stage_factories
     )
@@ -239,42 +233,20 @@ def test_screening_metrics_use_most_recent_eligible_human_answer(
         selected_option=include,
         status=ScreeningResultStatus.COMPLETED,
     )
-    older = human_factory(
-        citation=citation, question=question, selected_option=include
-    )
-    newer = human_factory(
+    answer = human_factory(
         citation=citation, question=question, selected_option=exclude
     )
-    older_updated = timezone.now() - timedelta(days=1)
-    type(older).objects.filter(pk=older.pk).update(updated_at=older_updated)
-
     _, overall = get_screening_answer_metrics(review.id, stage)
-    assert overall.observations == 1
     assert overall.false_negatives == 1
-    assert overall.accuracy == 0
 
-    type(older).objects.filter(pk=older.pk).update(
-        updated_at=newer.updated_at + timedelta(days=1)
-    )
+    answer.selected_option = include
+    answer.save()
     _, overall = get_screening_answer_metrics(review.id, stage)
     assert overall.true_positives == 1
-    assert overall.accuracy == 1
 
-    type(older).objects.filter(pk=older.pk).update(updated_at=newer.updated_at)
+    include.soft_delete()
     _, overall = get_screening_answer_metrics(review.id, stage)
-    assert overall.false_negatives == 1
-
-    deleted_option = option_factory(question=question)
-    deleted_answer = human_factory(
-        citation=citation, question=question, selected_option=deleted_option
-    )
-    deleted_option.soft_delete()
-    type(deleted_answer).objects.filter(pk=deleted_answer.pk).update(
-        updated_at=newer.updated_at + timedelta(days=2)
-    )
-    _, overall = get_screening_answer_metrics(review.id, stage)
-    assert overall.false_negatives == 1
-    assert overall.observations == 1
+    assert overall.observations == 0
 
 
 @pytest.mark.parametrize("stage_factories", STAGE_FACTORIES)

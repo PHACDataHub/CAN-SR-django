@@ -1,5 +1,4 @@
 import json
-from collections import defaultdict
 
 import htpy as h
 from data_fetcher import cache_within_request
@@ -70,14 +69,12 @@ class ScreeningData:
             model = L2HumanAnswer
         elif self.stage == "parameters":
             model = ParameterHumanAnswer
-        grouped = defaultdict(list)
-        for answer in (
-            model.objects.filter(**self.filters)
-            .select_related("user", "selected_option")
-            .order_by("-updated_at", "-pk")
-        ):
-            grouped[answer.question_id].append(answer)
-        return grouped
+        return {
+            answer.question_id: answer
+            for answer in model.objects.filter(**self.filters).select_related(
+                "user", "selected_option"
+            )
+        }
 
 
 def DefinitionList(items):
@@ -123,26 +120,20 @@ def ResultMetadata(result):
     return DefinitionList(items)
 
 
-def AnswerComparison(result, answers):
-    valid_answers = [
-        answer for answer in answers if answer.selected_option_id is not None
-    ]
+def AnswerComparison(result, answer):
     if (
         result is None
         or result.status != ScreeningResultStatus.COMPLETED
         or result.selected_option_id is None
-        or not valid_answers
+        or answer is None
+        or answer.selected_option_id is None
     ):
         return h.p(".text-muted.small")[
             tdt("AI and human answers are not yet available for comparison.")
         ]
-    agrees = all(
-        answer.selected_option_id == result.selected_option_id
-        for answer in valid_answers
-    )
     label = tdt("AI and human answers agree")
     css = ".alert.alert-success.py-2"
-    if not agrees:
+    if answer.selected_option_id != result.selected_option_id:
         label = tdt("AI and human answers disagree")
         css = ".alert.alert-warning.py-2"
     return h.div(css)[label]
@@ -186,35 +177,32 @@ def StageDetailLink(citation, stage):
     ]
 
 
-def HumanAnswers(answers, *, parameter=False, screening_disabled=False):
-    if not answers:
-        return h.p(".text-muted")[tdt("No human answers yet.")]
-    return [
-        h.article(".border.rounded.p-3.mb-3")[
-            h.h3(".h6")[AuthorName(answer)],
-            (
-                ParameterValue(answer)
-                if parameter
-                else SelectedOption(
-                    answer.selected_option,
-                    screening_disabled=screening_disabled,
-                )
-            ),
-            DefinitionList(
-                [
-                    (tdt("Notes"), answer.notes or tdt("No notes")),
-                    (
-                        tdt("Created"),
-                        render_answer_timestamp(answer.created_at),
-                    ),
-                    (
-                        tdt("Updated"),
-                        render_answer_timestamp(answer.updated_at),
-                    ),
-                ]
-            ),
-        ]
-        for answer in answers
+def HumanAnswerDetails(answer, *, parameter=False, screening_disabled=False):
+    if answer is None:
+        return h.p(".text-muted")[tdt("No human answer yet.")]
+    return h.article(".border.rounded.p-3.mb-3")[
+        h.h3(".h6")[AuthorName(answer)],
+        (
+            ParameterValue(answer)
+            if parameter
+            else SelectedOption(
+                answer.selected_option,
+                screening_disabled=screening_disabled,
+            )
+        ),
+        DefinitionList(
+            [
+                (tdt("Notes"), answer.notes or tdt("No notes")),
+                (
+                    tdt("Created"),
+                    render_answer_timestamp(answer.created_at),
+                ),
+                (
+                    tdt("Updated"),
+                    render_answer_timestamp(answer.updated_at),
+                ),
+            ]
+        ),
     ]
 
 
@@ -378,7 +366,7 @@ def AIAnswer(result, citation, *, parameter=False, screening_disabled=False):
 
 def AnswerDetails(citation, question, data):
     result = data.results.get(question.pk)
-    answers = data.human_answers.get(question.pk, [])
+    answer = data.human_answers.get(question.pk)
     threshold = question.confidence
     if threshold is None:
         threshold = question.review.confidence
@@ -417,7 +405,7 @@ def AnswerDetails(citation, question, data):
                 for option in question.options.all()
             ],
         ],
-        AnswerComparison(result, answers),
+        AnswerComparison(result, answer),
         h.section(".border.rounded.p-3.mb-3")[
             h.h2(".h5")[tdt("AI answer")],
             AIAnswer(
@@ -431,14 +419,9 @@ def AnswerDetails(citation, question, data):
             ),
         ],
         h.section[
-            h.h2(".h5")[tdt("Human answers"), " (", str(len(answers)), ")"],
-            h.p(".small.text-muted")[
-                tdt(
-                    "Newest answers are shown first. The latest answer determines the human screening status."
-                )
-            ],
-            HumanAnswers(
-                answers, screening_disabled=question.disable_screening
+            h.h2(".h5")[tdt("Human answer")],
+            HumanAnswerDetails(
+                answer, screening_disabled=question.disable_screening
             ),
         ],
         h.div(
@@ -512,14 +495,14 @@ def ScreeningSection(citation, stage, expanded):
 
 def QuestionSummary(citation, question, stage, data):
     result = data.results.get(question.pk)
-    answers = data.human_answers.get(question.pk, [])
+    answer = data.human_answers.get(question.pk)
     ai_status = tdt("Not started")
     if result is not None:
         ai_status = result.get_status_display()
     human_status = tdt("Unanswered")
-    if answers:
+    if answer is not None:
         human_status = SelectedOption(
-            answers[0].selected_option,
+            answer.selected_option,
             screening_disabled=question.disable_screening,
         )
     return h.article(".border-top.py-3")[
@@ -537,11 +520,10 @@ def QuestionSummary(citation, question, stage, data):
         DefinitionList(
             [
                 (tdt("AI status"), ai_status),
-                (tdt("Latest human answer"), human_status),
-                (tdt("Human answers"), str(len(answers))),
+                (tdt("Human answer"), human_status),
             ]
         ),
-        AnswerComparison(result, answers),
+        AnswerComparison(result, answer),
         AnswerModalButton(citation, question, stage),
     ]
 
@@ -627,9 +609,9 @@ def ParametersSection(citation, expanded):
                 AIAnswer(
                     data.results.get(parameter.pk), citation, parameter=True
                 ),
-                h.h3(".h6")[tdt("Human answers")],
-                HumanAnswers(
-                    data.human_answers.get(parameter.pk, []), parameter=True
+                h.h3(".h6")[tdt("Human answer")],
+                HumanAnswerDetails(
+                    data.human_answers.get(parameter.pk), parameter=True
                 ),
             ]
             for parameter in parameters
@@ -741,7 +723,7 @@ def CitationDetails(citation, stage):
 
 
 def ParameterAnswerDetails(citation, question, data):
-    answers = data.human_answers.get(question.pk, [])
+    answer = data.human_answers.get(question.pk)
     return h.div[
         h.h2(".h5")[citation.display_title],
         CitationModalButton(citation, question, data.stage),
@@ -763,8 +745,8 @@ def ParameterAnswerDetails(citation, question, data):
         ),
         h.h2(".h5")[tdt("AI answer")],
         AIAnswer(data.results.get(question.pk), citation, parameter=True),
-        h.h2(".h5")[tdt("Human answers")],
-        HumanAnswers(answers, parameter=True),
+        h.h2(".h5")[tdt("Human answer")],
+        HumanAnswerDetails(answer, parameter=True),
         h.div(
             id=f"answer-citation-modal-slot-{data.stage}-{citation.pk}-{question.pk}",
             data_modal_slot=True,

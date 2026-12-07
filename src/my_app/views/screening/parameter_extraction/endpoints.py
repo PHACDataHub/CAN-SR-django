@@ -143,7 +143,7 @@ class ParameterExtractionHumanReviewMixin(ScreeningHumanAnswerViewMixin):
         "question__review",
         "selected_option",
     )
-    modal_title = tdt("Your parameter answer")
+    modal_title = tdt("Parameter answer")
 
     def can_validate(self):
         return self.result is not None and self.result.status == "completed"

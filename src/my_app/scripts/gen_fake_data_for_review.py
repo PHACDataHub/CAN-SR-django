@@ -64,13 +64,8 @@ PARAMETERS = (
 )
 
 
-def human_answer_count():
-    roll = random.random()
-    if roll < 0.55:
-        return 1
-    if roll < 0.60:
-        return 2
-    return 0
+def should_generate_human_answer():
+    return random.random() < 0.60
 
 
 class FakeStageData:
@@ -117,9 +112,9 @@ class FakeStageData:
     def validate_options(self, question, options):
         pass
 
-    def human_user(self, index):
+    def human_user(self):
         if self.users:
-            return self.users[index % len(self.users)]
+            return random.choice(self.users)
         return None
 
     def result_defaults(self, erroneous):
@@ -237,16 +232,18 @@ class FakeScreeningData(FakeStageData):
         self.advance_time()
         self.generate_critical_answer(result, alternatives)
         self.advance_time()
-        for index in range(human_answer_count()):
+        if should_generate_human_answer():
             selected_option = intended_option
             if random.random() >= 0.80:
                 selected_option = random.choice(alternatives)
-            self.human_model.objects.create(
+            self.human_model.objects.get_or_create(
                 citation=citation,
                 question=question,
-                user=self.human_user(index),
-                selected_option=selected_option,
-                notes=tdt("Synthetic human answer for demonstration."),
+                defaults={
+                    "user": self.human_user(),
+                    "selected_option": selected_option,
+                    "notes": tdt("Synthetic human answer for demonstration."),
+                },
             )
             self.advance_time()
 
@@ -338,18 +335,20 @@ class FakeParameterData(FakeStageData):
             citation=citation, question=question, defaults=defaults
         )
         self.advance_time()
-        for index in range(human_answer_count()):
+        if should_generate_human_answer():
             answer = intended_answer
             if random.random() >= 0.80:
                 answer = self.answer(
                     question, options, found=not intended_answer["found"]
                 )
-            ParameterHumanAnswer.objects.create(
+            ParameterHumanAnswer.objects.get_or_create(
                 citation=citation,
                 question=question,
-                user=self.human_user(index),
-                notes=tdt("Synthetic human answer for demonstration."),
-                **answer,
+                defaults={
+                    "user": self.human_user(),
+                    "notes": tdt("Synthetic human answer for demonstration."),
+                    **answer,
+                },
             )
             self.advance_time()
 

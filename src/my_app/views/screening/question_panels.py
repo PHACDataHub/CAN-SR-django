@@ -1,5 +1,4 @@
-from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from django.db.models import Q
 
@@ -41,10 +40,9 @@ def question_panel_id(stage, citation_id, question_id):
 
 
 class QuestionPanels:
-    def __init__(self, citation, review, user, stage):
+    def __init__(self, citation, review, stage):
         self.citation = citation
         self.review = review
-        self.user = user
         self.stage = stage
         self.question_model, self.result_model, self.answer_model = (
             STAGE_MODELS[stage]
@@ -75,26 +73,21 @@ class QuestionPanels:
 
     @cached_property
     def answers(self):
-        grouped = defaultdict(list)
-        for answer in (
-            self.answer_model.objects.filter(
+        return {
+            answer.question_id: answer
+            for answer in self.answer_model.objects.filter(
                 citation=self.citation, question__review=self.review
-            )
-            .select_related("selected_option", "user")
-            .order_by("-updated_at", "-pk")
-        ):
-            grouped[answer.question_id].append(answer)
-        return grouped
+            ).select_related("selected_option", "user")
+        }
 
     def panel(self, question):
         return QuestionPanel(
             citation=self.citation,
             question=question,
             review=self.review,
-            user=self.user,
             stage=self.stage,
             result=self.results.get(question.pk),
-            answers=self.answers.get(question.pk, []),
+            answer=self.answers.get(question.pk),
         )
 
     def render(self, title):
@@ -123,10 +116,9 @@ class QuestionPanel:
     citation: object
     question: object
     review: object
-    user: object
     stage: str
     result: object = None
-    answers: list = field(default_factory=list)
+    answer: object = None
 
     @property
     def panel_id(self):
@@ -162,8 +154,8 @@ class QuestionPanel:
 
     @property
     def human(self):
-        if self.answers and self.valid_answer(self.answers[0]):
-            return self.answers[0]
+        if self.answer is not None and self.valid_answer(self.answer):
+            return self.answer
         return None
 
     @property
@@ -205,14 +197,11 @@ class QuestionPanel:
 
     @property
     def controversial(self):
-        keys = {
-            self.answer_key(answer)
-            for answer in self.answers
-            if self.valid_answer(answer)
-        }
-        if self.ai is not None:
-            keys.add(self.answer_key(self.ai))
-        return len(keys) > 1
+        return (
+            self.human is not None
+            and self.ai is not None
+            and self.answer_key(self.human) != self.answer_key(self.ai)
+        )
 
     @property
     def has_errors(self):
@@ -333,19 +322,11 @@ class QuestionPanel:
     def render_controls(self):
         if self.question.deletion_time is not None:
             return None
-        current = next(
-            (
-                answer
-                for answer in self.answers
-                if answer.user_id == self.user.pk
-            ),
-            None,
-        )
-        label = tdt("Add your answer")
-        if current is not None:
-            label = tdt("Edit your answer")
+        label = tdt("Add answer")
+        if self.answer is not None:
+            label = tdt("Edit answer")
         validate = None
-        if self.ai is not None and not self.answers:
+        if self.ai is not None and self.answer is None:
             args = [self.review.pk, self.result.pk]
             if self.stage == "l1":
                 url = reverse("l1_citation_validate_correct", args=args)
@@ -373,21 +354,16 @@ class QuestionPanel:
         answers = []
         if self.result is not None:
             answers.append((tdt("Historical AI answer"), self.result))
-        answers += [
-            (
-                h.span[
-                    tdt("Historical human answer"),
-                    " — ",
-                    (
-                        answer.user.get_username()
-                        if answer.user
-                        else tdt("Unknown user")
-                    ),
-                ],
-                answer,
+        if self.answer is not None:
+            author = tdt("Unknown user")
+            if self.answer.user:
+                author = self.answer.user.get_username()
+            answers.append(
+                (
+                    h.span[tdt("Historical human answer"), " — ", author],
+                    self.answer,
+                )
             )
-            for answer in self.answers
-        ]
         return [
             (label, self.render_historical_answer(answer))
             for label, answer in answers

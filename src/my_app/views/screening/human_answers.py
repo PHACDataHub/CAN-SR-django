@@ -52,7 +52,7 @@ class ScreeningHumanAnswerViewMixin(MustAccessReviewMixin, View):
         "question",
         "selected_option",
     )
-    modal_title = tdt("Your screening answer")
+    modal_title = tdt("Screening answer")
 
     @cached_property
     def result(self):
@@ -83,22 +83,8 @@ class ScreeningHumanAnswerViewMixin(MustAccessReviewMixin, View):
             self.stage, self.citation.pk, self.question.pk
         )
 
-    @cached_property
-    def current_answer(self):
-        return (
-            self.answer_model.objects.filter(
-                citation=self.citation,
-                question=self.question,
-                user=self.request.user,
-            )
-            .order_by("-updated_at", "-id")
-            .first()
-        )
-
     def render_control(self):
-        panels = QuestionPanels(
-            self.citation, self.review, self.request.user, self.stage
-        )
+        panels = QuestionPanels(self.citation, self.review, self.stage)
         return panels.panel(self.question).render()
 
     def can_validate(self):
@@ -117,16 +103,14 @@ class ScreeningHumanAnswerViewMixin(MustAccessReviewMixin, View):
 
 class ValidateAIAnswerView:
     def post(self, request, *args, **kwargs):
-        answers = self.answer_model.objects.filter(
-            citation=self.citation,
-            question=self.question,
-        )
-        if not answers.exists() and self.can_validate():
-            self.answer_model.objects.create(
+        if self.can_validate():
+            self.answer_model.objects.get_or_create(
                 citation=self.citation,
                 question=self.question,
-                user=request.user,
-                **self.validated_answer_values(),
+                defaults={
+                    "user": request.user,
+                    **self.validated_answer_values(),
+                },
             )
         return HttpResponse(self.render_control())
 
@@ -134,13 +118,14 @@ class ValidateAIAnswerView:
 class HumanAnswerFormView:
     @cached_property
     def answer(self):
-        if self.current_answer is not None:
-            return self.current_answer
-        return self.answer_model(
-            citation=self.citation,
-            question=self.question,
-            user=self.request.user,
-        )
+        try:
+            return self.answer_model.objects.get(
+                citation=self.citation, question=self.question
+            )
+        except self.answer_model.DoesNotExist:
+            return self.answer_model(
+                citation=self.citation, question=self.question
+            )
 
     @cached_property
     def form(self):
@@ -195,7 +180,15 @@ class HumanAnswerFormView:
                 headers={"HX-Refocus": "#form-error-summary"},
             )
 
-        self.form.save()
+        answer = self.form.save(commit=False)
+        defaults = {
+            field: getattr(answer, field) for field in self.form.Meta.fields
+        }
+        self.answer_model.objects.update_or_create(
+            citation=self.citation,
+            question=self.question,
+            defaults={"user": request.user, **defaults},
+        )
         messages.success(self.request, tdt("Answer saved."))
         response = HttpResponse(
             h.fragment[self.render_control(), MessagesBar(self.request)]
@@ -224,16 +217,6 @@ class QuestionHumanAnswerViewMixin:
             self.question_model.active_objects,
             pk=self.kwargs["question_id"],
             review=self.review,
-        )
-
-    @cached_property
-    def result(self):
-        return (
-            self.result_model.objects.filter(
-                citation=self.citation, question=self.question
-            )
-            .select_related("selected_option")
-            .first()
         )
 
     @property

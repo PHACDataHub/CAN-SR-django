@@ -53,7 +53,6 @@ def get_panel(client, stage, data):
         "ai-only",
         "agreement",
         "disagreement",
-        "multiple-humans",
         "pending",
         "error",
     ],
@@ -69,29 +68,24 @@ def test_question_panel_summary_and_expansion(vanilla_client, stage, case):
         "Answer",
     ]
     values = summary.select("dd")
-    if case in {"human-only", "agreement", "disagreement", "multiple-humans"}:
+    if case in {"human-only", "agreement", "disagreement"}:
         assert values[2].select_one(".badge").get_text() == "Human"
-        latest = (
-            ANSWER_MODELS[stage]
-            .objects.filter(citation=data.citation, question=data.question)
-            .order_by("-updated_at", "-pk")
-            .first()
+        answer = ANSWER_MODELS[stage].objects.get(
+            citation=data.citation, question=data.question
         )
         if stage == "parameters":
-            expected = latest.value
+            expected = answer.value
         else:
-            expected = latest.selected_option.option_text
+            expected = answer.selected_option.option_text
         assert expected in values[2].get_text()
-    elif case in {"ai-only"}:
+    elif case == "ai-only":
         assert values[2].select_one(".badge").get_text() == "AI"
     else:
         assert "No answer yet" in values[2].get_text()
-    if case in {"disagreement", "multiple-humans"}:
+    if case == "disagreement":
         assert values[1].get_text() == "Controversial"
     details = panel.select_one(":scope > details")
-    assert details.has_attr("open") == (
-        case in {"disagreement", "multiple-humans", "error"}
-    )
+    assert details.has_attr("open") == (case in {"disagreement", "error"})
     assert details.select_one(":scope > dl.custom-dl")
     form_url = reverse(
         FORM_ROUTES[stage],
@@ -165,7 +159,7 @@ def test_human_answer_without_ai_and_after_ai_restart(
     )
     panel = get_panel(vanilla_client, stage, data)
     assert panel.select_one(".badge").get_text() == "Human"
-    assert "Edit your answer" in panel.get_text()
+    assert "Edit answer" in panel.get_text()
     # An open human form must survive an AI result being replaced or removed.
     RESULT_MODELS[stage].objects.create(
         citation=data.citation, question=data.question

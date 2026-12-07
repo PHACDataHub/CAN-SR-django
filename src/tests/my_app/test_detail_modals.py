@@ -45,14 +45,11 @@ def test_answer_modal_states(vanilla_client, stage, case):
         "critical-pending",
         "critical-error",
     }:
-        assert "No human answers yet." in text
+        assert "No human answer yet." in text
     if case == "agreement":
         assert "AI and human answers agree" in text
-    if case in {"disagreement", "multiple-humans"}:
+    if case == "disagreement":
         assert "AI and human answers disagree" in text
-    if case == "multiple-humans":
-        assert "Alex Smith" in text and "Blair Chen" in text
-        assert text.index("Blair Chen") < text.index("Alex Smith")
     if case == "pending":
         assert "AI answer is pending." in text
     if case == "error":
@@ -81,7 +78,7 @@ def test_answer_modal_states(vanilla_client, stage, case):
     ],
 )
 def test_citation_modal_stage_and_details(vanilla_client, stage, expected):
-    data = create_answer_case("l1", "multiple-humans")
+    data = create_answer_case("l1", "disagreement")
     data.citation.doi = "10.1234/example"
     data.citation.save(update_fields=["doi"])
     parameter = ParameterFactory(review=data.review, name="Study setting")
@@ -155,7 +152,7 @@ def test_citation_modal_batches_question_answers(
 def test_selected_option_summaries_and_stage_links(
     vanilla_client, stage, disabled
 ):
-    data = create_answer_case(stage, "multiple-humans")
+    data = create_answer_case(stage, "disagreement")
     data.question.disable_screening = disabled
     data.question.save()
     with patch_rules(can_access_review=True):
@@ -247,7 +244,7 @@ def test_modal_sizes(vanilla_client, route, size, expected):
 def test_citation_pages_show_compact_answers_and_detail_links(
     vanilla_client, stage, disabled
 ):
-    data = create_answer_case(stage, "multiple-humans")
+    data = create_answer_case(stage, "disagreement")
     data.question.disable_screening = disabled
     data.question.save()
     with patch_rules(can_access_review=True):

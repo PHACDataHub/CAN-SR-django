@@ -1,5 +1,5 @@
 from django.db import models
-from django.db.models import Exists, F, OuterRef, Q, Subquery, Value
+from django.db.models import Exists, F, OuterRef, Q, Value
 from django.db.models.functions import Coalesce
 
 from phac_aspc.django import fields
@@ -122,16 +122,11 @@ class CitationQuerySet(models.QuerySet):
             deletion_time__isnull=True,
             disable_screening=False,
         )
-        latest_answer = answer_model.objects.filter(
-            citation_id=OuterRef("citation_id"),
-            question_id=OuterRef("question_id"),
-        ).order_by("-updated_at", "-id")
         human_answers = answer_model.objects.filter(
             citation_id=OuterRef(OuterRef("pk")),
             question_id=OuterRef("pk"),
         )
         valid_human_answers = human_answers.filter(
-            pk=Subquery(latest_answer.values("pk")[:1]),
             selected_option__deletion_time__isnull=True,
             selected_option__question_id=F("question_id"),
         )
@@ -227,14 +222,9 @@ class CitationQuerySet(models.QuerySet):
             deletion_time__isnull=True,
             disable_screening=False,
         )
-        latest_answer = answer_model.objects.filter(
-            citation_id=OuterRef("citation_id"),
-            question_id=OuterRef("question_id"),
-        ).order_by("-updated_at", "-id")
         valid_answers = answer_model.objects.filter(
             citation_id=OuterRef(OuterRef("pk")),
             question_id=OuterRef("pk"),
-            pk=Subquery(latest_answer.values("pk")[:1]),
             selected_option__deletion_time__isnull=True,
             selected_option__question_id=F("question_id"),
         )

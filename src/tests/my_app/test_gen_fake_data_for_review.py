@@ -42,8 +42,8 @@ from my_app.models import (
 from my_app.scripts.gen_fake_data_for_review import (
     FakeL1Data,
     FakeParameterData,
-    human_answer_count,
     run,
+    should_generate_human_answer,
 )
 
 SCRIPT = "my_app.scripts.gen_fake_data_for_review"
@@ -193,49 +193,43 @@ def test_screening_answer_outcomes(
         assert critical.abandoned_at == critical.created_at
 
 
-def test_two_human_answers_include_agreement_and_disagreement():
+@pytest.mark.parametrize(
+    "roll, action",
+    [
+        (0.799, ScreeningActions.ScreenIn),
+        (0.80, ScreeningActions.ScreenOut),
+    ],
+)
+def test_human_answer_can_agree_or_disagree_with_the_ai(roll, action):
     question = L1ScreeningQuestionFactory()
-    users = UserFactory.create_batch(2)
-    question.review.users.add(*users)
+    user = UserFactory()
+    question.review.users.add(user)
     options = [
         L1ScreeningQuestionOptionFactory(
-            question=question, screening_action=action
+            question=question, screening_action=option_action
         )
-        for action in ScreeningActions.values
+        for option_action in ScreeningActions.values
     ]
+    citation = CitationFactory(dataset__review=question.review)
     generator = FakeL1Data(question.review)
     with freeze_time("2026-09-09") as clock:
         generator.clock = clock
         with patch(
-            f"{SCRIPT}.random.random",
-            side_effect=[0.0, 0.0, 0.55, 0.799, 0.80],
+            f"{SCRIPT}.random.random", side_effect=[0.0, 0.0, 0.55, roll]
         ):
-            generator.generate_answers(
-                CitationFactory(dataset__review=question.review),
-                question,
-                options,
-            )
-    first, second = L1HumanAnswer.objects.order_by("pk")
-    assert first.selected_option.screening_action == ScreeningActions.ScreenIn
-    assert (
-        second.selected_option.screening_action == ScreeningActions.ScreenOut
-    )
-    assert first.user == users[0]
-    assert second.user == users[1]
-    assert (
-        timedelta(seconds=30)
-        <= second.created_at - first.created_at
-        <= timedelta(seconds=300)
-    )
+            generator.generate_answers(citation, question, options)
+    answer = L1HumanAnswer.objects.get(citation=citation, question=question)
+    assert answer.selected_option.screening_action == action
+    assert answer.user == user
 
 
 @pytest.mark.parametrize(
-    "roll,count",
-    [(0, 1), (0.549, 1), (0.55, 2), (0.599, 2), (0.60, 0), (0.999, 0)],
+    "roll,generate",
+    [(0, True), (0.599, True), (0.60, False)],
 )
-def test_human_answer_count(roll, count):
+def test_should_generate_human_answer(roll, generate):
     with patch(f"{SCRIPT}.random.random", return_value=roll):
-        assert human_answer_count() == count
+        assert should_generate_human_answer() is generate
 
 
 def test_parameter_run_includes_existing_free_text_parameter():
@@ -273,18 +267,14 @@ def test_parameter_outcomes_and_human_disagreement(roll, status, found):
     generator = FakeParameterData(question.review)
     with freeze_time("2026-09-09") as clock:
         generator.clock = clock
-        with patch(
-            f"{SCRIPT}.random.random", side_effect=[roll, 0.55, 0.799, 0.80]
-        ):
+        with patch(f"{SCRIPT}.random.random", side_effect=[roll, 0.55, 0.80]):
             generator.generate_answers(
                 CitationFactory(dataset__review=question.review), question, []
             )
     result = ParameterExtractionResult.objects.get()
     assert result.status == status
     assert result.found == found
-    first, second = ParameterHumanAnswer.objects.order_by("pk")
-    assert first.found == found
-    assert second.found != found
+    assert ParameterHumanAnswer.objects.get().found != found
 
 
 @pytest.mark.parametrize(
@@ -333,7 +323,7 @@ def test_first_thirty_percent_are_confidently_included(
         CitationFactory(dataset=dataset, order=order)
     with (
         patch(f"{SCRIPT}.random.random", return_value=0.96),
-        patch(f"{SCRIPT}.human_answer_count", return_value=1),
+        patch(f"{SCRIPT}.should_generate_human_answer", return_value=True),
     ):
         run(str(review.pk), stage)
 

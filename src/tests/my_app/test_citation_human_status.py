@@ -1,7 +1,6 @@
 from typing import NamedTuple
 
 import pytest
-from freezegun import freeze_time
 
 from my_app.model_factories import (
     CitationFactory,
@@ -111,64 +110,14 @@ def test_exclusion_precedes_missing_and_included_answers(layer):
     assert get_status(layer, citation) == CitationHumanStatus.Out
 
 
-@pytest.mark.parametrize(
-    "latest_action, expected",
-    [
-        (ScreeningActions.ScreenIn, CitationHumanStatus.In),
-        (ScreeningActions.ScreenOut, CitationHumanStatus.Out),
-    ],
-)
-def test_only_latest_answer_counts(layer, latest_action, expected):
-    # Only the newest answer per question counts, so older disagreements cannot
-    # affect the status.
-    citation = CitationFactory()
-    question = layer.question_factory(review=citation.dataset.review)
-    for action in [ScreeningActions.ScreenIn, ScreeningActions.ScreenOut]:
-        with freeze_time("2026-01-01"):
-            make_answer(layer, citation, question, action)
-    with freeze_time("2026-01-02"):
-        make_answer(layer, citation, question, latest_action)
-    assert get_status(layer, citation) == expected
-
-
-def test_latest_update_precedes_creation_order(layer):
-    # Editing an older answer makes it the latest decision, regardless of
-    # creation order.
-    citation = CitationFactory()
-    question = layer.question_factory(review=citation.dataset.review)
-    with freeze_time("2026-01-01"):
-        first = make_answer(layer, citation, question)
-    with freeze_time("2026-01-02"):
-        make_answer(layer, citation, question, ScreeningActions.ScreenOut)
-    with freeze_time("2026-01-03"):
-        first.save()
-    assert get_status(layer, citation) == CitationHumanStatus.In
-
-
-def test_latest_id_breaks_timestamp_tie(layer):
-    # Equal update timestamps use the higher ID so the latest decision is
-    # deterministic.
-    citation = CitationFactory()
-    question = layer.question_factory(review=citation.dataset.review)
-    with freeze_time("2026-01-01"):
-        make_answer(layer, citation, question, ScreeningActions.ScreenOut)
-        make_answer(layer, citation, question)
-    assert get_status(layer, citation) == CitationHumanStatus.In
-
-
 @pytest.mark.parametrize("invalid_option", ["deleted", "wrong_question"])
 @pytest.mark.parametrize(
     "action", [ScreeningActions.ScreenIn, ScreeningActions.ScreenOut]
 )
-def test_invalid_latest_answer_is_unanswered(layer, invalid_option, action):
-    # An invalid latest option leaves the question unanswered without reviving
-    # older decisions.
+def test_invalid_answer_is_unanswered(layer, invalid_option, action):
     citation = CitationFactory()
     question = layer.question_factory(review=citation.dataset.review)
-    with freeze_time("2026-01-01"):
-        make_answer(layer, citation, question, ScreeningActions.ScreenOut)
-    with freeze_time("2026-01-02"):
-        answer = make_answer(layer, citation, question, action)
+    answer = make_answer(layer, citation, question, action)
     if invalid_option == "deleted":
         answer.selected_option.soft_delete()
     else:

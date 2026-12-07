@@ -193,25 +193,18 @@ def test_answer_tables_are_review_scoped(vanilla_client, route, factory):
     assert question_column.render_cell(record) == record.question.question_text
 
 
-def test_joined_answer_fields_and_latest_human(vanilla_client):
+def test_joined_ai_and_human_answer_fields(vanilla_client):
     result = L1ScreeningResultFactory(explanation="AI explanation here")
     L1CriticalScreeningResult.objects.create(
         initial_result=result,
         status=ScreeningResultStatus.COMPLETED,
         confidence=0.93,
     )
-    with freeze_time("2026-01-01"):
-        L1HumanAnswerFactory(
-            citation=result.citation,
-            question=result.question,
-            notes="Old human notes",
-        )
-    with freeze_time("2026-01-02"):
-        L1HumanAnswerFactory(
-            citation=result.citation,
-            question=result.question,
-            notes="Latest human notes",
-        )
+    L1HumanAnswerFactory(
+        citation=result.citation,
+        question=result.question,
+        notes="Human review notes",
+    )
     with patch_rules(can_access_review=True):
         response = vanilla_client.get(
             reverse(
@@ -219,8 +212,7 @@ def test_joined_answer_fields_and_latest_human(vanilla_client):
             )
         )
     content = response.content.decode()
-    assert "Latest human notes" in content
-    assert "Old human notes" not in content
+    assert "Human review notes" in content
     assert "AI explanation here" in content
     assert "0.93" in content
     assert (

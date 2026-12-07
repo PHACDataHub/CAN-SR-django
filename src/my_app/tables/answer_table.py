@@ -152,17 +152,13 @@ class AnswerTableDef(ReviewTableDef):
                 "selected_option", "critical_result__selected_option"
             )
         }
-        # As in citation status calculations, display the latest human answer per pair.
-        answers = {}
-        for answer in (
-            self.answer_model.objects.filter(
+        answers = {
+            (answer.citation_id, answer.question_id): answer
+            for answer in self.answer_model.objects.filter(
                 citation_id__in=citation_ids,
                 question_id__in=question_ids,
-            )
-            .select_related("selected_option", "user")
-            .order_by("updated_at", "pk")
-        ):
-            answers[(answer.citation_id, answer.question_id)] = answer
+            ).select_related("selected_option", "user")
+        }
         for record in records:
             pair = (record.citation_id, record.question_id)
             record.table_ai = results.get(pair)

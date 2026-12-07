@@ -195,7 +195,7 @@ def test_parameter_extraction_row_details_view_renders_pdf_and_results(
     assert "Reported in the methods." in body
     assert "AI answer" in body
     assert "Validate" in body
-    assert "Add your answer" in body
+    assert "Add answer" in body
     assert 'hx-swap="morph:outerHTML"' in body
     assert 'id="parameter-extraction-citation-data"' in body
     assert (
@@ -321,7 +321,7 @@ def test_parameter_extraction_validate_ai_answer_creates_human_answer(
     assert human_answer.value == "10 mg"
     assert human_answer.notes is None
     assert "Completed" in body
-    assert "Edit your answer" in body
+    assert "Edit answer" in body
     assert "10 mg" in body
 
 
@@ -362,20 +362,24 @@ def test_parameter_extraction_human_answer_modal_saves_and_edits_values(
             },
         )
 
-    human_answer = ParameterHumanAnswer.objects.get(user=vanilla_user)
+    human_answer = ParameterHumanAnswer.objects.get(
+        pk=other_reviewer_answer.pk
+    )
     get_body = get_response.content.decode()
     post_body = post_response.content.decode()
 
     assert get_response.status_code == 200
-    assert "Your parameter answer" in get_body
+    assert "Parameter answer" in get_body
     assert "Found" in get_body
+    assert "Other reviewer notes." in get_body
+    assert human_answer.user == vanilla_user
     assert post_response.status_code == 200
     assert post_response["HX-Trigger-After-Settle"] == "modal-close"
     assert post_response["HX-Reswap"] == "morph:outerHTML"
     assert human_answer.found is False
     assert human_answer.value == "Not reported"
     assert human_answer.notes == "Checked the full text."
-    assert "Edit your answer" in post_body
+    assert "Edit answer" in post_body
     assert "Human" in post_body
     assert "Controversial" in post_body
     assert "Not found" in post_body
@@ -395,7 +399,7 @@ def test_parameter_extraction_human_answer_modal_saves_and_edits_values(
     assert human_answer.found is True
     assert human_answer.value == "10 mg"
     assert human_answer.notes == "Updated notes."
-    assert ParameterHumanAnswer.objects.count() == 2
+    assert ParameterHumanAnswer.objects.count() == 1
 
 
 def test_parameter_extraction_human_answer_selects_parameter_option(
