@@ -314,10 +314,20 @@ def test_admin_monitors_workflows(
     modal = wait.until(ec.visibility_of_element_located(modal_locator))
     assert "Example review citation" in modal.text
     assert save_screenshot(driver, "bulk-workflow-monitoring-modal").is_file()
-    modal.find_element(
-        By.CSS_SELECTOR, ".modal-footer [data-modal-close]"
-    ).click()
-    wait.until(ec.invisibility_of_element_located(modal_locator))
+    modal.find_element(By.LINK_TEXT, child.citation.display_title).click()
+    detail_url = reverse(
+        "l2_citation_detail",
+        args=[bulk.review_id, child.citation_id],
+        query={"workflow": child.pk},
+    )
+    wait.until(ec.url_to_be(live_server.url + detail_url))
+    workflow_link = driver.find_element(
+        By.LINK_TEXT, "Citation workflow details"
+    )
+    assert workflow_link.get_attribute("href") == live_server.url + reverse(
+        "phase2_citation_workflow_status", args=[bulk.review_id, child.pk]
+    )
+    driver.get(live_server.url + reverse("task_list"))
     driver.find_element(By.LINK_TEXT, "Phase 2 citation workflows").click()
     assert driver.find_element(By.ID, "result-count").text == "Showing 2 of 2"
     assert save_screenshot(driver, "citation-workflow-monitoring").is_file()

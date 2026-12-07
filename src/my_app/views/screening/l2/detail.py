@@ -1,6 +1,10 @@
 import htpy as h
 
-from my_app.models import Citation, ScreeningResultStatus
+from my_app.models import (
+    Citation,
+    Phase2CitationWorkflowRequest,
+    ScreeningResultStatus,
+)
 from my_app.queries import (
     L2ScreeningStatusFetcher,
     ReviewStage,
@@ -100,7 +104,10 @@ class L2PdfScreeningPage(BasePageTemplate):
             phase_progress=CitationPhaseProgress(citation_row, L2_PROGRESS),
             pdf_panel=PdfPanel(citation_row),
             citation_panel=self.render_citation_panel(citation_row),
-            results_panel=self.render_results_panel(citation_row),
+            results_panel=h.fragment[
+                self.render_workflow_details_link(),
+                self.render_results_panel(citation_row),
+            ],
         )
 
     def render_citation_panel(self, citation_row: Citation):
@@ -143,6 +150,22 @@ class L2PdfScreeningPage(BasePageTemplate):
         return QuestionPanels(
             citation_row, self.review, self.request.user, "l2"
         ).render(tdt("L2 screening results"))
+
+    def render_workflow_details_link(self):
+        try:
+            workflow_id = int(self.request.GET.get("workflow", ""))
+        except ValueError:
+            return None
+        if not Phase2CitationWorkflowRequest.objects.filter(
+            pk=workflow_id, citation=self.citation_row
+        ).exists():
+            return None
+        return h.a(
+            href=reverse(
+                "phase2_citation_workflow_status",
+                args=[self.review.pk, workflow_id],
+            )
+        )[tdt("Citation workflow details")]
 
 
 @route(

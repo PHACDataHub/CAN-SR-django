@@ -10,6 +10,7 @@ from my_app.model_factories import (
     ReviewFactory,
 )
 from my_app.models import BulkWorkflowRequest, Phase2CitationWorkflowRequest
+from tests.utils_for_testing import soup_from_str
 
 pytestmark = pytest.mark.view
 
@@ -120,10 +121,18 @@ def test_status_is_scoped_to_review_and_authorized(vanilla_client, bulk):
         )
 
 
-def test_bulk_status_links_to_citation_requests(vanilla_client):
+def test_bulk_status_opens_l2_screening_details(vanilla_client):
     bulk = BulkWorkflowRequestFactory()
     child = Phase2CitationWorkflowRequestFactory(
         bulk_request=bulk, citation__dataset__review=bulk.review
+    )
+    detail_url = reverse(
+        "l2_citation_detail",
+        args=[bulk.review_id, child.citation_id],
+        query={"workflow": child.pk},
+    )
+    workflow_url = reverse(
+        "phase2_citation_workflow_status", args=[bulk.review_id, child.pk]
     )
     with patch_rules(can_access_review=True):
         response = vanilla_client.get(
@@ -132,10 +141,23 @@ def test_bulk_status_links_to_citation_requests(vanilla_client):
             ),
             headers={"HX-Request": "true"},
         )
-    assert response.status_code == 200
-    assert (
-        reverse(
-            "phase2_citation_workflow_status", args=[bulk.review_id, child.pk]
+        assert response.status_code == 200
+        bulk_modal = soup_from_str(response.content)
+        link = bulk_modal.find("a", href=detail_url)
+        assert not link.has_attr("hx-get")
+        full_page = vanilla_client.get(link["href"])
+        assert full_page.status_code == 200
+        page = soup_from_str(full_page.content)
+        assert page.select_one(".workflow-refresh")
+        assert "L2 screening results" in page.get_text()
+        assert page.find("a", href=workflow_url)
+
+        other_citation = CitationFactory(dataset=child.citation.dataset)
+        mismatched_url = reverse(
+            "l2_citation_detail",
+            args=[bulk.review_id, other_citation.pk],
+            query={"workflow": child.pk},
         )
-        in response.content.decode()
-    )
+        mismatched_detail = vanilla_client.get(mismatched_url)
+        assert mismatched_detail.status_code == 200
+        assert workflow_url not in mismatched_detail.content.decode()

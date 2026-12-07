@@ -256,8 +256,9 @@ def WorkflowStatusMembers(workflow, phase_statuses):
             h.li[
                 h.a(
                     href=reverse(
-                        "phase2_citation_workflow_status",
-                        args=[workflow.review_id, child.pk],
+                        "l2_citation_detail",
+                        args=[workflow.review_id, child.citation_id],
+                        query={"workflow": child.pk},
                     )
                 )[child.citation.display_title],
                 ": ",
