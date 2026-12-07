@@ -12,6 +12,7 @@ from my_app.services.phase2_workflow import (
     QueueCitationWorkflowService,
 )
 from my_app.views.screening.workflows import (
+    RERUN_RESULTS_HELP,
     BulkWorkflowForm,
     BulkWorkflowStatusView,
     WorkflowLaunchView,
@@ -66,7 +67,13 @@ class Phase2WorkflowForm(StandardFormMixin, forms.Form):
 
 
 class BulkPhase2WorkflowForm(Phase2WorkflowForm, BulkWorkflowForm):
-    pass
+    overwrite_existing_l2 = forms.BooleanField(
+        label=tdt("Re-run L2 screening for existing results"),
+        widget=forms.CheckboxInput(attrs={"class": "l2-rerun-checkbox"}),
+        help_text=RERUN_RESULTS_HELP,
+        required=False,
+        initial=False,
+    )
 
 
 class Phase2WorkflowView(WorkflowLaunchView):

@@ -1,7 +1,16 @@
 from django.core.exceptions import PermissionDenied
+from django.utils import timezone
 from django.views import View
 
 from phac_aspc.rules import test_rule
+
+
+def format_timestamp(value):
+    if value is None:
+        return "—"
+    return timezone.localtime(value, timezone.get_default_timezone()).strftime(
+        "%Y-%m-%d %H:%M"
+    )
 
 
 class MustPassRuleMixin(View):

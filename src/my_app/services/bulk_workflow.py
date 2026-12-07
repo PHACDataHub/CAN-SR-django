@@ -128,13 +128,21 @@ class QueueBulkResultsService:
     """Queue the independent citation/question or citation/parameter work for phases 1/3."""
 
     def __init__(
-        self, review, phase, *, requested_by=None, start=None, end=None
+        self,
+        review,
+        phase,
+        *,
+        requested_by=None,
+        start=None,
+        end=None,
+        overwrite_existing=False,
     ):
         self.review = review
         self.phase = phase
         self.requested_by = requested_by
         self.start = start
         self.end = end
+        self.overwrite_existing = overwrite_existing
 
     def perform(self):
         if self.phase not in (
@@ -203,7 +211,7 @@ class QueueBulkResultsService:
             service(
                 rows=rows,
                 questions=questions,
-                overwrite_existing=True,
+                overwrite_existing=self.overwrite_existing,
                 bulk_request=bulk,
             ).perform()
             transaction.on_commit(
@@ -301,4 +309,6 @@ def check_bulk_workflow_result(request_id):
                 )
             )
             return
+        if status == WorkflowStatus.FAILED and bulk.citation_id is None:
+            status = WorkflowStatus.COMPLETED
         finish_request(bulk, status)

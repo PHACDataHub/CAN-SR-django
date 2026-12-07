@@ -58,7 +58,8 @@ def test_screening_l1_shell_renders_component_and_refresh_button(
         'hx-trigger="click from:#refresh-button, every 5s [!document.hidden]"'
         in body
     )
-    assert "Completed" in body
+    assert "Partially screened" in body
+    assert component.select_one(".citation-item .badge.bg-success") is None
 
 
 @override_settings(ENABLE_HTMX_POLLING=False)

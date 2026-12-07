@@ -134,7 +134,7 @@ def test_screening_l2_component_view_renders(vanilla_client):
     assert "l2-screening-component" in body
     assert "l2-screening-progress-panel" in body
     assert "Progress" in body
-    assert "Completed" in body
+    assert "Partially screened" in body
 
 
 def test_l2_list_filters_but_detail_allows_l1_excluded_citation(
@@ -299,8 +299,11 @@ def test_screen_l2_row_details_view_renders_citation_and_results(
     assert "0 / 3" in body
     assert "A full-text citation" in body
     assert "With an abstract" not in body
-    assert "Uploaded" in body
-    assert "Completed" in body
+    assert "Partially screened" in body
+    sidebar = soup_from_str(response.content).select_one(
+        ".citation-workflow-sidebar"
+    )
+    assert sidebar.select_one(".badge.bg-success") is None
     assert "L2 screening results" in body
     assert question.question_text in body
     assert selected_option.option_text in body
@@ -979,8 +982,11 @@ def test_screening_l2_component_view_renders_upload_and_screening_statuses(
     body = response.content.decode()
 
     assert response.status_code == 200
-    assert "Uploaded" in body
-    assert "Completed" in body
+    uploaded_item = soup_from_str(response.content).select_one(
+        f"#l2-screening-row-{uploaded_row.id}"
+    )
+    assert "PDF available" in uploaded_item.get_text()
+    assert uploaded_item.select_one(".badge.bg-success") is None
     assert "Not uploaded" in body
     assert "Not Started" in body
     assert "Pending" in body

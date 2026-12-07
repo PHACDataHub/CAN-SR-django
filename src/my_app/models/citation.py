@@ -1,5 +1,5 @@
 from django.db import models
-from django.db.models import Exists, F, OuterRef, Subquery, Value
+from django.db.models import Exists, F, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 
 from phac_aspc.django import fields
@@ -10,9 +10,11 @@ from my_app.constants import DEFAULT_CONFIDENCE
 from shortcuts import List, tdt
 
 from .citation_dataset import CitationDataset, CitationDatasetColumn
+from .document import FigureExtractionStatus, TextExtractionStatus
 from .screening_criteria import (
     L1ScreeningQuestion,
     L2ScreeningQuestion,
+    Parameter,
     ScreeningActions,
 )
 from .screening_results import (
@@ -20,6 +22,7 @@ from .screening_results import (
     L1ScreeningResult,
     L2HumanAnswer,
     L2ScreeningResult,
+    ParameterExtractionResult,
     ScreeningResultStatus,
 )
 
@@ -50,7 +53,67 @@ class CitationStatus(models.TextChoices):
     Ambiguous = ("ambiguous", tdt("Ambiguous"))
 
 
+CITATION_HAS_PDF = Q(document__file__isnull=False) & ~Q(document__file="")
+
+
 class CitationQuerySet(models.QuerySet):
+    def _annotate_progress(
+        self, questions, result_model, *, screening, milestones=()
+    ):
+        questions = questions.filter(review_id=OuterRef("dataset__review_id"))
+        results = result_model.objects.filter(
+            citation_id=OuterRef(OuterRef("pk")),
+            question_id=OuterRef("pk"),
+            status=ScreeningResultStatus.COMPLETED,
+        )
+        finished_results = results
+        if screening:
+            finished_results = results.filter(
+                critical_result__status=ScreeningResultStatus.COMPLETED
+            )
+        any_result = Exists(questions.filter(Exists(results)))
+        unfinished = Exists(questions.filter(~Exists(finished_results)))
+        return self.annotate(
+            phase_progress=models.Case(
+                models.When(
+                    any_result & ~unfinished, then=Value(len(milestones) + 2)
+                ),
+                models.When(any_result, then=Value(len(milestones) + 1)),
+                *milestones,
+                default=Value(0),
+            )
+        )
+
+    def add_l1_progress(self):
+        return self._annotate_progress(
+            L1ScreeningQuestion.active_objects.filter(disable_screening=False),
+            L1ScreeningResult,
+            screening=True,
+        )
+
+    def add_l2_progress(self):
+        has_pdf = CITATION_HAS_PDF
+        processed = has_pdf & Q(
+            document__text_extraction_result__status=TextExtractionStatus.COMPLETED,
+            document__figure_extraction_result__status=FigureExtractionStatus.COMPLETED,
+        )
+        return self._annotate_progress(
+            L2ScreeningQuestion.active_objects.filter(disable_screening=False),
+            L2ScreeningResult,
+            screening=True,
+            milestones=(
+                models.When(processed, then=Value(2)),
+                models.When(has_pdf, then=Value(1)),
+            ),
+        )
+
+    def add_parameter_progress(self):
+        return self._annotate_progress(
+            Parameter.active_objects.all(),
+            ParameterExtractionResult,
+            screening=False,
+        )
+
     def _annotate_stage_overall_status(
         self, question_model, answer_model, result_model, field_name
     ):

@@ -11,105 +11,45 @@ from proj.htpy.util import static_no_cache
 from my_app.models import (
     Citation,
     Document,
-    FigureExtractionResult,
     PdfFromDOIRequest,
     Review,
-    ScreeningResultStatus,
     TextExtractionResult,
 )
 from my_app.pdf.text_extraction.evidence import group_evidence_sentences
 from my_app.services.doi_pdf_service import is_doi_pdf_configured
+from my_app.views.screening.components import Badge, WorkflowStatusIndicator
 from my_app.views.screening.refresh import (
     WorkflowRefreshButton,
     workflow_refresh_attrs,
 )
 from shortcuts import GenericForm, reverse, tdt
 
-BADGE_CLASSES = {
-    # warning: redundant keys are intentionally here
-    # this is ok until they map to different badges, but that's unlikely
-    ScreeningResultStatus.NOT_STARTED: "bg-secondary",
-    ScreeningResultStatus.PENDING: "bg-warning text-dark",
-    ScreeningResultStatus.COMPLETED: "bg-success",
-    ScreeningResultStatus.ABANDONED: "bg-danger",
-    "uploaded": "bg-success",
-    "missing": "bg-secondary",
-    TextExtractionResult.TextExtractionStatus.NOT_STARTED: "bg-secondary",
-    TextExtractionResult.TextExtractionStatus.PENDING: "bg-warning text-dark",
-    TextExtractionResult.TextExtractionStatus.COMPLETED: "bg-success",
-    TextExtractionResult.TextExtractionStatus.FAILED: "bg-danger",
-    TextExtractionResult.TextExtractionStatus.CANCELED: "bg-secondary",
-    FigureExtractionResult.Status.NOT_STARTED: "bg-secondary",
-    FigureExtractionResult.Status.PENDING: "bg-warning text-dark",
-    FigureExtractionResult.Status.COMPLETED: "bg-success",
-    FigureExtractionResult.Status.FAILED: "bg-danger",
-}
+
+def MissingDocumentStatus():
+    return h.div[
+        h.span(".text-muted.me-1")[tdt("Document")],
+        Badge(tdt("Not uploaded"), "bg-secondary"),
+    ]
 
 
-def Badge(label, class_name, badge_id=None):
-    attrs = {
-        "class_": f"badge rounded-pill {class_name}",
-    }
-    if badge_id is not None:
-        attrs["id"] = badge_id
-
-    return h.span(**attrs)[label]
-
-
-def NotStartedBadge():
-    return Badge(
-        ScreeningResultStatus.NOT_STARTED.label,
-        BADGE_CLASSES[ScreeningResultStatus.NOT_STARTED],
-    )
-
-
-def DocumentUploadBadge(citation_row: Citation):
-    if citation_row.document is None:
-        return Badge(
-            tdt("Not uploaded"),
-            BADGE_CLASSES["missing"],
+def DocumentExtractionStatuses(document):
+    status_type = TextExtractionResult.TextExtractionStatus
+    return [
+        WorkflowStatusIndicator(
+            label,
+            status_type(getattr(result, "status", status_type.NOT_STARTED)),
         )
-
-    return Badge(
-        tdt("Uploaded"),
-        BADGE_CLASSES["uploaded"],
-    )
-
-
-def TextExtractionBadge(citation_row: Citation):
-    document = citation_row.document
-    if document is None:
-        return None
-
-    text_extraction_result = getattr(document, "text_extraction_result", None)
-    if text_extraction_result is None:
-        status = TextExtractionResult.TextExtractionStatus.NOT_STARTED
-    else:
-        status = text_extraction_result.status
-
-    return Badge(
-        TextExtractionResult.TextExtractionStatus(status).label,
-        BADGE_CLASSES[status],
-    )
-
-
-def FigureExtractionBadge(citation_row: Citation):
-    document = citation_row.document
-    if document is None:
-        return None
-
-    figure_extraction_result = getattr(
-        document, "figure_extraction_result", None
-    )
-    if figure_extraction_result is None:
-        status = TextExtractionResult.TextExtractionStatus.NOT_STARTED
-    else:
-        status = figure_extraction_result.status
-
-    return Badge(
-        TextExtractionResult.TextExtractionStatus(status).label,
-        BADGE_CLASSES[status],
-    )
+        for label, result in (
+            (
+                tdt("Text extraction"),
+                getattr(document, "text_extraction_result", None),
+            ),
+            (
+                tdt("Figure extraction"),
+                getattr(document, "figure_extraction_result", None),
+            ),
+        )
+    ]
 
 
 def render_pdf_detail_link(citation_row: Citation, review: Review, route_name):
@@ -214,11 +154,9 @@ def DocumentWorkflowCitationRow(
     *,
     row_id,
     workflow_status,
+    phase_progress,
     actions,
 ):
-    text_extraction_badge = TextExtractionBadge(citation_row)
-    figure_extraction_badge = FigureExtractionBadge(citation_row)
-
     return h.div(
         ".list-group-item.citation-item",
         id=row_id,
@@ -232,30 +170,14 @@ def DocumentWorkflowCitationRow(
                     else None
                 ),
                 h.div(".d-flex.flex-wrap.gap-2.mt-2.small")[
-                    h.div[
-                        h.span(".text-muted.me-1")[tdt("Document")],
-                        DocumentUploadBadge(citation_row),
-                    ],
                     (
-                        h.div[
-                            h.span(".text-muted.me-1")[tdt("Text extraction")],
-                            text_extraction_badge,
-                        ]
-                        if text_extraction_badge is not None
-                        else None
-                    ),
-                    (
-                        h.div[
-                            h.span(".text-muted.me-1")[
-                                tdt("Figure extraction")
-                            ],
-                            figure_extraction_badge,
-                        ]
-                        if figure_extraction_badge is not None
-                        else None
+                        MissingDocumentStatus()
+                        if citation_row.document is None
+                        else DocumentExtractionStatuses(citation_row.document)
                     ),
                     workflow_status,
                 ],
+                phase_progress,
             ],
             h.div(".d-flex.flex-column.flex-shrink-0.align-items-end.gap-2")[
                 actions
@@ -342,6 +264,7 @@ def PdfWorkflowPageContent(
     breadcrumbs,
     title,
     progress_navigation,
+    phase_progress,
     pdf_panel,
     citation_panel,
     results_panel,
@@ -360,6 +283,7 @@ def PdfWorkflowPageContent(
         )[
             viewer_data,
             progress_navigation,
+            phase_progress,
             h.div(".row.g-4.citation-workflow-layout", hx_sync="body:replace")[
                 h.div(".col-lg-9")[pdf_panel],
                 h.div(".col-lg-3.citation-workflow-sidebar")[
@@ -378,14 +302,6 @@ def DocumentWorkflowCitationPanel(
     workflow_ready,
     rerun_action,
 ):
-    text_extraction_badge = TextExtractionBadge(citation_row)
-    if text_extraction_badge is None:
-        text_extraction_badge = NotStartedBadge()
-
-    figure_extraction_badge = FigureExtractionBadge(citation_row)
-    if figure_extraction_badge is None:
-        figure_extraction_badge = NotStartedBadge()
-
     document = citation_row.document
 
     citation_modal_url = reverse(
@@ -413,8 +329,6 @@ def DocumentWorkflowCitationPanel(
             DocumentExtractionControl(
                 citation_row,
                 review,
-                text_extraction_badge,
-                figure_extraction_badge,
                 workflow_ready,
             ),
             workflow_control,
@@ -432,16 +346,11 @@ def DocumentWorkflowCitationPanel(
 
 
 def DocumentUploadControl(citation_row, review):
+    if citation_row.document is not None:
+        return None
     return h.div(".d-flex.flex-wrap.align-items-center.gap-2")[
-        h.div[
-            h.span(".text-muted.me-1")[tdt("Document")],
-            DocumentUploadBadge(citation_row),
-        ],
-        (
-            render_pdf_modal_button(citation_row, review)
-            if citation_row.document is None
-            else None
-        ),
+        MissingDocumentStatus(),
+        render_pdf_modal_button(citation_row, review),
     ]
 
 
@@ -511,19 +420,10 @@ def DoiPdfDownloadControl(citation_row, review, *, error=None):
 def DocumentExtractionControl(
     citation_row,
     review,
-    text_extraction_badge,
-    figure_extraction_badge,
     workflow_ready,
 ):
     return h.div(".d-flex.flex-wrap.align-items-center.gap-2")[
-        h.div[
-            h.span(".text-muted.me-1")[tdt("Text extraction")],
-            text_extraction_badge,
-        ],
-        h.div[
-            h.span(".text-muted.me-1")[tdt("Figure extraction")],
-            figure_extraction_badge,
-        ],
+        DocumentExtractionStatuses(citation_row.document),
         (
             render_pdf_modal_button(citation_row, review)
             if citation_row.document is not None and not workflow_ready

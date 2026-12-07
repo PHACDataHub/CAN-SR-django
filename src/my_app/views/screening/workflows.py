@@ -2,12 +2,11 @@ from datetime import timedelta
 from itertools import groupby
 
 from django import forms
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.http import HttpResponse, HttpResponseRedirect
 from django.tasks import TaskResultStatus
 from django.utils import timezone
 from django.utils.decorators import method_decorator
-from django.utils.formats import date_format
 from django.views.decorators.vary import vary_on_headers
 from django.views.generic import DetailView, FormView
 
@@ -16,9 +15,11 @@ import htpy as h
 from proj.htpy.modal_component import ModalComponent
 from proj.text import tm
 from proj.util import MissingPreconditionError
+from proj.view_util import format_timestamp
 
 from my_app.models import (
     BulkWorkflowRequest,
+    Citation,
     Phase2CitationWorkflowRequest,
     Phase2TaskLink,
     ScreeningStep,
@@ -29,6 +30,12 @@ from my_app.services.bulk_workflow import (
     QueueBulkResultsService,
     parameter_status,
     screening_status,
+)
+from my_app.views.screening.progress import (
+    L1_PROGRESS,
+    L2_PROGRESS,
+    PARAMETER_PROGRESS,
+    PhaseProgressSummary,
 )
 from my_app.views.view_utils import MustAccessReviewMixin
 from shortcuts import (
@@ -58,6 +65,29 @@ class BulkWorkflowForm(StandardFormMixin, forms.Form):
     )
 
 
+RERUN_RESULTS_HELP = tdt(
+    "Deletes existing results. Useful if using a new LLM model or new questions"
+)
+
+
+class BulkResultsWorkflowForm(BulkWorkflowForm):
+    overwrite_existing = forms.BooleanField(
+        label=tdt("Re-run L1 screening for existing results"),
+        help_text=RERUN_RESULTS_HELP,
+        required=False,
+        initial=False,
+    )
+
+
+class BulkParametersWorkflowForm(BulkResultsWorkflowForm):
+    overwrite_existing = forms.BooleanField(
+        label=tdt("Re-run parameter extraction for existing results"),
+        help_text=RERUN_RESULTS_HELP,
+        required=False,
+        initial=False,
+    )
+
+
 class WorkflowTemplate(BasePageTemplate):
     def content(self):
         phase = BulkWorkflowRequest.Phase(self.context["phase"])
@@ -70,23 +100,27 @@ class WorkflowTemplate(BasePageTemplate):
         if phase == BulkWorkflowRequest.Phase.L1:
             description = tdt("Run L1 screening for citations in this review.")
             details = tdt(
-                "Each question runs initial screening followed by critical screening. Previous L1 screening results are replaced."
+                "Each question runs initial screening followed by critical screening."
             )
         elif phase == BulkWorkflowRequest.Phase.PARAMETERS:
             description = tdt(
                 "Run parameter extraction for citations whose L2 overall status is included."
             )
             details = tdt(
-                "Text and figure extraction must already be complete. One extraction runs per citation and parameter, without critical screening. Previous parameter results are replaced."
+                "Text and figure extraction must already be complete. One extraction runs per citation and parameter, without critical screening."
             )
         else:
             description = tdt(
                 "Run phase 2 for citations whose L1 overall status is included."
             )
             details = tdt(
-                "Processes run in order: download missing PDFs, process PDFs, then L2 screening. Existing PDF extraction results are reused. L2 screening replaces previous screening results."
+                "Processes run in order: download missing PDFs, process PDFs, then L2 screening. Existing PDF extraction results are reused."
             )
         citation = self.context.get("citation")
+        if citation is not None and phase == BulkWorkflowRequest.Phase.L2:
+            details = tdt(
+                "Processes run in order: download missing PDFs, process PDFs, then L2 screening. Existing PDF extraction results are reused. L2 screening replaces previous screening results."
+            )
         range_help = None
         if citation is None:
             range_help = h.p[
@@ -132,6 +166,8 @@ class WorkflowLaunchView(MustAccessReviewMixin, HtpyTemplateMixin, FormView):
 
 
 class BulkResultsWorkflowView(WorkflowLaunchView):
+    form_class = BulkResultsWorkflowForm
+
     def queue(self, options):
         return QueueBulkResultsService(
             self.review, self.phase, requested_by=self.request.user, **options
@@ -150,6 +186,7 @@ class BulkPhase1WorkflowView(BulkResultsWorkflowView):
 
 @route("/reviews/<int:review_id>/phase-3/", name="phase3_bulk_workflow")
 class BulkPhase3WorkflowView(BulkResultsWorkflowView):
+    form_class = BulkParametersWorkflowForm
     phase = BulkWorkflowRequest.Phase.PARAMETERS
 
     def status_url(self, workflow):
@@ -213,22 +250,25 @@ def WorkflowTaskCounts(workflow):
     ]
 
 
-def WorkflowStatusMembers(workflow):
-    if not isinstance(workflow, BulkWorkflowRequest):
-        return []
+def WorkflowStatusMembers(workflow, phase_statuses):
     if workflow.phase == BulkWorkflowRequest.Phase.L2:
         return [
             h.li[
                 h.a(
                     href=reverse(
-                        "phase2_citation_workflow_status",
-                        args=[workflow.review_id, child.pk],
+                        "l2_citation_detail",
+                        args=[workflow.review_id, child.citation_id],
+                        query={"workflow": child.pk},
                     )
                 )[child.citation.display_title],
                 ": ",
                 child.get_status_display(),
+                " - ",
+                phase_statuses[child.citation_id],
             ]
-            for child in workflow.citation_requests.select_related("citation")
+            for child in workflow.citation_requests.filter(
+                citation_id__in=phase_statuses
+            ).select_related("citation")
         ]
     if workflow.phase == BulkWorkflowRequest.Phase.L1:
         results = workflow.l1_results.select_related(
@@ -238,7 +278,7 @@ def WorkflowStatusMembers(workflow):
         results = workflow.parameter_results.select_related("citation")
     members = []
     for citation_id, group in groupby(
-        results.order_by("citation_id"),
+        results.filter(citation_id__in=phase_statuses).order_by("citation_id"),
         key=lambda result: result.citation_id,
     ):
         rows = list(group)
@@ -259,6 +299,8 @@ def WorkflowStatusMembers(workflow):
                 h.a(href=url)[rows[0].citation.display_title],
                 ": ",
                 status.label,
+                " - ",
+                phase_statuses[citation_id],
             ]
         )
     return members
@@ -303,10 +345,7 @@ def RecentBulkWorkflows(review, phase):
                 h.li[
                     BulkWorkflowStatusLink(
                         workflow,
-                        date_format(
-                            timezone.localtime(workflow.requested_at),
-                            "DATETIME_FORMAT",
-                        ),
+                        format_timestamp(workflow.requested_at),
                     ),
                     " · ",
                     workflow.get_status_display(),
@@ -324,17 +363,50 @@ def WorkflowStatusTitle(workflow):
     return tdt("{phase} workflow status").format(phase=phase.label)
 
 
+def bulk_workflow_citation_progress(workflow):
+    citations = Citation.objects.filter(dataset__review_id=workflow.review_id)
+    member = Q(pk=workflow.citation_id)
+    if workflow.phase == BulkWorkflowRequest.Phase.L1:
+        member |= Q(pk__in=workflow.l1_results.values("citation_id"))
+        member |= Q(pk__in=workflow.phase1_task_links.values("citation_id"))
+        return citations.filter(member).add_l1_progress(), L1_PROGRESS
+    if workflow.phase == BulkWorkflowRequest.Phase.L2:
+        member |= Q(pk__in=workflow.citation_requests.values("citation_id"))
+        return citations.filter(member).add_l2_progress(), L2_PROGRESS
+    member |= Q(pk__in=workflow.parameter_results.values("citation_id"))
+    member |= Q(pk__in=workflow.phase3_task_links.values("citation_id"))
+    return (
+        citations.filter(member).add_parameter_progress(),
+        PARAMETER_PROGRESS,
+    )
+
+
 def WorkflowStatusContent(workflow):
     citation_title = None
     if workflow.citation_id:
         citation_title = h.p[workflow.citation.display_title]
+    phase_progress = None
+    members = []
+    if isinstance(workflow, BulkWorkflowRequest):
+        citations, labels = bulk_workflow_citation_progress(workflow)
+        phase_progress = PhaseProgressSummary(citations, labels)
+        phase_statuses = {
+            citation_id: labels[step]
+            for citation_id, step in citations.order_by().values_list(
+                "pk", "phase_progress"
+            )
+        }
+        members = WorkflowStatusMembers(workflow, phase_statuses)
     return h.fragment[
         citation_title,
         h.p[workflow.get_status_display()],
         h.p[workflow.error] if workflow.error else None,
-        h.p[tdt("Requested at"), ": ", str(workflow.requested_at)],
-        h.p[tdt("Finished at"), ": ", str(workflow.finished_at or "")],
-        h.ul[WorkflowStatusMembers(workflow)],
+        h.p[
+            tdt("Requested at"), ": ", format_timestamp(workflow.requested_at)
+        ],
+        h.p[tdt("Finished at"), ": ", format_timestamp(workflow.finished_at)],
+        phase_progress,
+        h.ul[members],
         WorkflowTaskCounts(workflow),
     ]
 

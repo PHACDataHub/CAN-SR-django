@@ -1,8 +1,11 @@
 from dataclasses import dataclass
 
+from django import forms
+
 import htpy as h
 
 from my_app.models import Citation, CitationStatus, L2ScreeningQuestion, Review
+from my_app.models.citation import CITATION_HAS_PDF
 from my_app.models.workflow import BulkWorkflowRequest
 from my_app.queries import (
     L2ScreeningStatusFetcher,
@@ -25,10 +28,16 @@ from my_app.views.screening.document_util_components import (
     DocumentCitationListView,
 )
 from my_app.views.screening.filters import (
+    ScreeningFilterForm,
     ScreeningFilterMixin,
     ScreeningFilters,
 )
-from my_app.views.screening.l2.components import L2ScreeningBadge
+from my_app.views.screening.l2.components import L2ScreeningStatus
+from my_app.views.screening.progress import (
+    L2_PROGRESS,
+    CitationPhaseProgressText,
+    PhaseProgressSummary,
+)
 from my_app.views.screening.refresh import workflow_refresh_attrs
 from my_app.views.screening.workflows import RecentBulkWorkflows
 from my_app.views.view_utils import (
@@ -48,10 +57,8 @@ def CitationRowDisplay(citation_row: Citation, review: Review, status_fetcher):
     return DocumentWorkflowCitationRow(
         citation_row,
         row_id=f"l2-screening-row-{citation_row.id}",
-        workflow_status=h.div[
-            h.span(".text-muted.me-1")[tdt("L2 screening")],
-            L2ScreeningBadge(citation_row, status_fetcher),
-        ],
+        phase_progress=CitationPhaseProgressText(citation_row, L2_PROGRESS),
+        workflow_status=L2ScreeningStatus(citation_row, status_fetcher),
         actions=[
             h.a(
                 ".btn.btn-outline-primary",
@@ -135,6 +142,9 @@ class L2ScreeningComponent:
     def render_progress_panel(self):
         return WorkflowProgressPanel(
             "l2-screening-progress-panel",
+            phase_progress=PhaseProgressSummary(
+                self.citation_rows.add_l2_progress(), L2_PROGRESS
+            ),
             metrics=[
                 (tdt("Total citations"), self.total_citations),
                 (
@@ -204,8 +214,34 @@ class L2ScreeningPageTemplate(BasePageTemplate):
         )
 
 
+class L2ScreeningFilterForm(ScreeningFilterForm):
+    pdf_status = forms.ChoiceField(
+        label=tdt("PDF status"),
+        required=False,
+        choices=[
+            ("", tdt("All")),
+            ("missing", tdt("Missing")),
+            ("downloaded", tdt("Downloaded")),
+        ],
+    )
+
+    def filter_queryset(self, citations, stage):
+        citations = super().filter_queryset(citations, stage)
+        pdf_status = self.cleaned_data.get("pdf_status")
+        if pdf_status == "missing":
+            return citations.exclude(CITATION_HAS_PDF)
+        if pdf_status == "downloaded":
+            return citations.filter(CITATION_HAS_PDF)
+        return citations
+
+
 class L2ScreeningBaseView(ScreeningFilterMixin, DocumentCitationListView):
     stage = ReviewStage.L2_SCREENING
+    filter_form_class = L2ScreeningFilterForm
+
+    def get_queryset(self):
+        return super().get_queryset().add_l2_progress()
+
     screening_stage = "l2"
 
 

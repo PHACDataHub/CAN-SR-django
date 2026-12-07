@@ -14,6 +14,7 @@ from my_app.autocompletes import (
 from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
+    DocumentFactory,
     L1HumanAnswerFactory,
     L1ScreeningQuestionFactory,
     L1ScreeningQuestionOptionFactory,
@@ -208,7 +209,11 @@ def test_filter_form_resets_page_and_pagination_preserves_filters(
     assert form["action"] == list_url(layer, review)
     assert form.find(attrs={"name": "page"}) is None
     assert form.find(attrs={"name": "csrfmiddlewaretoken"}) is None
-    assert form.find("select") is None
+    selects = [select["name"] for select in form.find_all("select")]
+    if layer.stage == "l2":
+        assert selects == ["pdf_status"]
+    else:
+        assert selects == []
     assert len(form.select("[data-autocomplete-multiselect]")) == 2
     filter_form = response.context_data["filter_form"]
     for name, ac_class in [
@@ -257,3 +262,44 @@ def test_search_with_no_matches_renders_empty_page(vanilla_client, layer):
         )
     assert response.status_code == 200
     assert page_ids(response) == []
+
+
+@pytest.mark.parametrize(
+    "pdf_status, indices",
+    [("", [0, 1, 2]), ("missing", [0, 1]), ("downloaded", [2])],
+)
+def test_l2_pdf_status_filter(vanilla_client, pdf_status, indices):
+    dataset = CitationDatasetFactory()
+    rows = [
+        CitationFactory(dataset=dataset, title="Match", document=document)
+        for document in (
+            None,
+            DocumentFactory(file=""),
+            DocumentFactory(file="documents/example.pdf"),
+        )
+    ]
+    CitationFactory(dataset=dataset, title="Other", abstract="")
+    with patch_rules(can_access_review=True):
+        response = vanilla_client.get(
+            reverse("l2_citations_list", args=[dataset.review_id]),
+            {"pdf_status": pdf_status},
+        )
+        partial = vanilla_client.get(
+            reverse("l2_citations_list_partial", args=[dataset.review_id]),
+            {"pdf_status": pdf_status, "search": "Match"},
+        )
+    assert response.status_code == partial.status_code == 200
+    partial_soup = soup_from_str(partial.content)
+    assert {row["id"] for row in partial_soup.select(".citation-item")} == {
+        f"l2-screening-row-{rows[index].id}" for index in indices
+    }
+    select = soup_from_str(response.content).find(
+        "select", {"name": "pdf_status"}
+    )
+    assert [option.text for option in select.find_all("option")] == [
+        "All",
+        "Missing",
+        "Downloaded",
+    ]
+    assert select.find("option", selected=True)["value"] == pdf_status
+    assert select.find_parent("details").has_attr("open") == bool(pdf_status)

@@ -153,18 +153,49 @@ def test_detail_refresh_requires_review_access(vanilla_client, workflow):
 
 
 def test_list_refresh_updates_rows_and_metrics(vanilla_client, workflow):
-    _, citation, result, _, _, partial_url, _ = workflow
+    stage, citation, result, _, _, partial_url, _ = workflow
+    row_prefix, before_progress, after_progress = {
+        "l1": (
+            "l1-screening",
+            "Not started (0/2)",
+            "Partially screened (1/2)",
+        ),
+        "l2": (
+            "l2-screening",
+            "Not started (0/4)",
+            "Partially screened (3/4)",
+        ),
+        "parameter_extraction": (
+            "parameter-extraction",
+            "Not started (0/2)",
+            "All parameters extracted (2/2)",
+        ),
+    }[stage]
     with patch_rules(can_access_review=True):
         before = vanilla_client.get(partial_url)
         result.status = ScreeningResultStatus.COMPLETED
         result.save()
         CitationFactory(dataset=citation.dataset)
         after = vanilla_client.get(partial_url)
+    assert before.status_code == after.status_code == 200
     before_soup = soup_from_str(before.content)
     after_soup = soup_from_str(after.content)
-    assert "Completed" in after_soup.select_one(".citation-item").text
-    assert before_soup.select_one(".screening-progress-panel dd").text == "1"
-    assert after_soup.select_one(".screening-progress-panel dd").text == "2"
+    row_progress = (
+        f"#{row_prefix}-row-{citation.id} .citation-phase-progress-text"
+    )
+    assert (
+        before_soup.select_one(row_progress).get_text()
+        == f"Progress: {before_progress}"
+    )
+    assert (
+        after_soup.select_one(row_progress).get_text()
+        == f"Progress: {after_progress}"
+    )
+
+    for soup, total in ((before_soup, "1"), (after_soup, "2")):
+        panel = soup.select_one(".screening-progress-panel")
+        total_label = panel.find("dt", string="Total citations")
+        assert total_label.find_next_sibling("dd").get_text() == total
 
 
 def test_l1_rescreen_selects_only_the_control(vanilla_client):

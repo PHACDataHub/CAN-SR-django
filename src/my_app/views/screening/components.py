@@ -1,9 +1,9 @@
 from django.db.models import Q
-from django.utils import formats, timezone
 
 import htpy as h
 
 from proj.htpy.components import PercentFormatter
+from proj.view_util import format_timestamp
 
 from my_app.models import ScreeningResultStatus
 from my_app.queries import get_adjacent_citation_ids, get_citations_for_stage
@@ -64,6 +64,15 @@ def Badge(label, class_name, badge_id=None):
     return h.span(**attrs)[label]
 
 
+def WorkflowStatusIndicator(label, status, badge_id=None):
+    if status == ScreeningResultStatus.COMPLETED:
+        return None
+    return h.div[
+        h.span(".text-muted.me-1")[label],
+        Badge(status.label, BADGE_CLASSES[status], badge_id=badge_id),
+    ]
+
+
 def NotStartedBadge():
     return Badge(
         ScreeningResultStatus.NOT_STARTED.label,
@@ -106,7 +115,11 @@ def ScreeningStatusTable(title, rows):
 
 
 def WorkflowProgressPanel(
-    panel_id, metrics, status_counts=None, statistics_url=None
+    panel_id,
+    metrics,
+    status_counts=None,
+    statistics_url=None,
+    phase_progress=None,
 ):
     tables = None
     if status_counts is not None:
@@ -139,6 +152,7 @@ def WorkflowProgressPanel(
         class_="border rounded p-3 bg-body-tertiary screening-progress-panel",
     )[
         h.h2(".h5.mb-3")[tdt("Progress")],
+        phase_progress,
         h.dl(".row.mb-0")[
             [
                 [
@@ -360,8 +374,7 @@ def render_selected_option(selected_option):
 
 
 def render_answer_timestamp(timestamp):
-    local_timestamp = timezone.localtime(timestamp)
     return h.time(
         ".small.text-muted",
-        datetime=local_timestamp.isoformat(),
-    )[formats.date_format(local_timestamp, "DATETIME_FORMAT")]
+        datetime=timestamp.isoformat(),
+    )[format_timestamp(timestamp)]

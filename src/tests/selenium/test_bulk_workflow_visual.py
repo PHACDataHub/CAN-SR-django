@@ -1,5 +1,6 @@
 """Capture bulk workflow pages without visual baseline comparisons."""
 
+from django.tasks import TaskResultStatus
 from django.urls import reverse
 
 import pytest
@@ -13,13 +14,13 @@ from my_app.models import (
     L1CriticalScreeningResult,
     ScreeningActions,
 )
-from my_app.services.bulk_workflow import QueueBulkResultsService
-from tests.bulk_workflow_cases import bulk_context
-from tests.selenium.test_phase2_workflow_visual import (
-    FIXED_TIME,
-    capture_page,
-    viewport,
+from my_app.services.bulk_workflow import (
+    QueueBulkResultsService,
+    check_bulk_workflow_result,
+    queue_single_citation_results,
 )
+from tests.bulk_workflow_cases import bulk_context
+from tests.selenium.test_phase2_workflow_visual import capture_page, viewport
 
 
 def launch_url(phase, review):
@@ -38,8 +39,16 @@ def status_url(phase, review, bulk):
     return reverse("phase3_bulk_workflow_status", args=[review.pk, bulk.pk])
 
 
-@pytest.mark.parametrize("phase", [1, 3])
-@pytest.mark.parametrize("case", ["ready", "unconfigured"])
+@pytest.mark.parametrize(
+    "phase,case",
+    [
+        (1, "ready"),
+        (2, "ready"),
+        (3, "ready"),
+        (1, "unconfigured"),
+        (3, "unconfigured"),
+    ],
+)
 def test_bulk_launch_screenshots(
     live_server,
     driver,
@@ -53,11 +62,26 @@ def test_bulk_launch_screenshots(
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support.ui import WebDriverWait
 
-    review, _, definition, _ = bulk_context(phase)
+    review, _, definition, _ = bulk_context(1 if phase == 2 else phase)
     if case == "unconfigured":
         definition.soft_delete()
     force_login(admin_user)
     driver.get(live_server.url + launch_url(phase, review))
+    checkbox_name = "overwrite_existing"
+    if phase == 2:
+        checkbox_name = "overwrite_existing_l2"
+        for name in (
+            "should_download_pdf",
+            "should_process_pdf",
+            "should_run_l2",
+        ):
+            assert driver.find_element(By.NAME, name).is_selected()
+    checkbox = driver.find_element(By.NAME, checkbox_name)
+    assert not checkbox.is_selected()
+    assert (
+        "Deletes existing results. Useful if using a new LLM model or new questions"
+        in checkbox.find_element(By.XPATH, "ancestor::label").text
+    )
     if case == "unconfigured":
         driver.find_element(By.CSS_SELECTOR, "button[type='submit']").click()
         WebDriverWait(driver, 10).until(
@@ -74,7 +98,15 @@ def test_bulk_launch_screenshots(
 
 
 @pytest.mark.parametrize("phase", [1, 3])
-@pytest.mark.parametrize("status", ["pending", "completed", "failed"])
+@pytest.mark.parametrize(
+    "case,expected",
+    [
+        ("pending", "pending"),
+        ("completed", "completed"),
+        ("completed-with-failures", "completed"),
+        ("single-citation-failed", "failed"),
+    ],
+)
 def test_bulk_status_screenshots(
     live_server,
     driver,
@@ -83,40 +115,50 @@ def test_bulk_status_screenshots(
     save_screenshot,
     viewport,
     phase,
-    status,
+    case,
+    expected,
 ):
-    review, citations, _, _ = bulk_context(phase)
+    review, citations, question, _ = bulk_context(phase)
     for index, citation in enumerate(citations, start=1):
         citation.title = f"Study {index}: Community-based respiratory health interventions across urban and rural populations"
         citation.save()
-    bulk = QueueBulkResultsService(
-        review, phase, requested_by=admin_user
-    ).perform()
-    bulk.status = status
-    if status != "pending":
-        bulk.finished_at = FIXED_TIME
-    bulk.save()
-    result_status = "pending"
-    if status == "completed":
-        result_status = "completed"
-    elif status == "failed":
-        result_status = "abandoned"
-    if phase == 1:
-        bulk.l1_results.update(status=result_status)
-        if status == "completed":
-            for result in bulk.l1_results.all():
+    if case == "single-citation-failed":
+        bulk = queue_single_citation_results(
+            citations[0], review, phase, [question], requested_by=admin_user
+        )
+    else:
+        bulk = QueueBulkResultsService(
+            review, phase, requested_by=admin_user
+        ).perform()
+    if case != "pending":
+        results = bulk.l1_results if phase == 1 else bulk.parameter_results
+        links = (
+            bulk.phase1_task_links if phase == 1 else bulk.phase3_task_links
+        )
+        for index, result in enumerate(results.order_by("citation_id")):
+            result.status = "completed"
+            task_status = TaskResultStatus.SUCCESSFUL
+            if index == 0 and case != "completed":
+                result.status = "abandoned"
+                task_status = TaskResultStatus.FAILED
+            result.save(update_fields=["status"])
+            task = links.get(citation=result.citation, task__isnull=False).task
+            task.status = task_status
+            task.save(update_fields=["status"])
+            if phase == 1 and result.status == "completed":
                 L1CriticalScreeningResult.objects.create(
                     initial_result=result, status="completed"
                 )
-    else:
-        bulk.parameter_results.update(status=result_status)
+    check_bulk_workflow_result(bulk.pk)
+    bulk.refresh_from_db()
+    assert bulk.status == expected
     force_login(admin_user)
     capture_page(
         driver,
         live_server,
         save_screenshot,
         status_url(phase, review, bulk),
-        f"phase{phase}-bulk-status-{status}-{viewport}",
+        f"phase{phase}-bulk-status-{case}-{viewport}",
         modal=True,
     )
 
@@ -222,7 +264,6 @@ def test_screening_list_opens_and_refreshes_recent_workflow(
 ):
     from datetime import timedelta
 
-    from django.tasks import TaskResultStatus
     from django.utils import timezone
 
     from selenium.webdriver.common.by import By

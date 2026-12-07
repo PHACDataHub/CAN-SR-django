@@ -69,8 +69,11 @@ class ScreenL1RowView(MustAccessReviewMixin, View):
         # render multiple components at top level,
         # client uses this view in two context
         # it will select applicable markup with hx-select
+        citation_row = Citation.objects.add_l1_progress().get(
+            pk=self.citation_row.pk
+        )
         resp_content = h.fragment[
-            CitationRowDisplay(self.citation_row, self.review),
+            CitationRowDisplay(citation_row, self.review),
             render_l1_screening_control(self.citation_row, self.review),
         ]
 

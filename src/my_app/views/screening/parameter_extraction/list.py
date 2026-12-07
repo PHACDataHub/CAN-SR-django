@@ -12,6 +12,7 @@ from my_app.models.workflow import BulkWorkflowRequest
 from my_app.queries import (
     ParameterExtractionStatusFetcher,
     ReviewStage,
+    get_citations_for_stage,
     get_parameter_extraction_progress_stats,
 )
 from my_app.router import route
@@ -26,21 +27,24 @@ from my_app.views.pdf_components import (
     render_pdf_modal_button,
 )
 from my_app.views.screening.components import (
-    Badge,
     CitationScreeningProgressNav,
     PaginatedCitationPanel,
     WorkflowListPageContent,
     WorkflowProgressPanel,
+    WorkflowStatusIndicator,
 )
 from my_app.views.screening.document_util_components import (
     DocumentCitationListView,
 )
+from my_app.views.screening.progress import (
+    PARAMETER_PROGRESS,
+    CitationPhaseProgress,
+    CitationPhaseProgressText,
+    PhaseProgressSummary,
+)
 from my_app.views.screening.question_panels import QuestionPanels
 from my_app.views.screening.refresh import workflow_refresh_attrs
-from my_app.views.screening.util import (
-    BADGE_CLASSES,
-    can_start_parameter_extraction,
-)
+from my_app.views.screening.util import can_start_parameter_extraction
 from my_app.views.screening.workflows import RecentBulkWorkflows
 from my_app.views.view_utils import (
     paginated_component_response,
@@ -51,11 +55,11 @@ from shortcuts import breadcrumbs as bc
 from shortcuts import cached_property, reverse, tdt
 
 
-def ParameterExtractionBadge(citation_row: Citation, status_fetcher):
+def ParameterExtractionStatus(citation_row: Citation, status_fetcher):
     status = status_fetcher.get(citation_row.id)
-    return Badge(
-        status.label,
-        BADGE_CLASSES[status],
+    return WorkflowStatusIndicator(
+        tdt("Parameter extraction"),
+        status,
         badge_id=f"parameter-extraction-row-status-{citation_row.id}",
     )
 
@@ -92,10 +96,7 @@ def render_parameter_extraction_control(
         ".parameter-extraction-control.d-flex.flex-wrap.align-items-center.gap-2",
         id=parameter_extraction_control_id(citation_row),
     )[
-        h.div[
-            h.span(".text-muted.me-1")[tdt("Parameter extraction")],
-            ParameterExtractionBadge(citation_row, status_fetcher),
-        ],
+        ParameterExtractionStatus(citation_row, status_fetcher),
         button,
     ]
 
@@ -108,10 +109,12 @@ def ParameterCitationRowDisplay(
     return DocumentWorkflowCitationRow(
         citation_row,
         row_id=f"parameter-extraction-row-{citation_row.id}",
-        workflow_status=h.div[
-            h.span(".text-muted.me-1")[tdt("Parameter extraction")],
-            ParameterExtractionBadge(citation_row, status_fetcher),
-        ],
+        phase_progress=CitationPhaseProgressText(
+            citation_row, PARAMETER_PROGRESS
+        ),
+        workflow_status=ParameterExtractionStatus(
+            citation_row, status_fetcher
+        ),
         actions=[
             render_pdf_detail_link(
                 citation_row,
@@ -179,6 +182,12 @@ class ParameterExtractionComponent:
     def render_progress_panel(self):
         return WorkflowProgressPanel(
             "parameter-extraction-progress-panel",
+            phase_progress=PhaseProgressSummary(
+                get_citations_for_stage(
+                    self.review.id, ReviewStage.PARAMETER_EXTRACTION
+                ).add_parameter_progress(),
+                PARAMETER_PROGRESS,
+            ),
             metrics=[
                 (tdt("Total citations"), self.citation_rows.count()),
                 (
@@ -288,6 +297,9 @@ class ParameterExtractionPdfPage(BasePageTemplate):
                 ),
                 nav_label=tdt("Parameter extraction citation navigation"),
             ),
+            phase_progress=CitationPhaseProgress(
+                citation_row, PARAMETER_PROGRESS
+            ),
             pdf_panel=PdfPanel(citation_row),
             citation_panel=self.render_citation_panel(citation_row),
             results_panel=self.render_results_panel(citation_row),
@@ -337,6 +349,9 @@ class ParameterExtractionPdfPage(BasePageTemplate):
 
 class ParameterExtractionBaseView(DocumentCitationListView):
     stage = ReviewStage.PARAMETER_EXTRACTION
+
+    def get_queryset(self):
+        return super().get_queryset().add_parameter_progress()
 
 
 @route(

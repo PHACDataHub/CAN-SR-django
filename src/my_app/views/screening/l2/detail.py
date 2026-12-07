@@ -1,6 +1,10 @@
 import htpy as h
 
-from my_app.models import Citation, ScreeningResultStatus
+from my_app.models import (
+    Citation,
+    Phase2CitationWorkflowRequest,
+    ScreeningResultStatus,
+)
 from my_app.queries import (
     L2ScreeningStatusFetcher,
     ReviewStage,
@@ -18,7 +22,8 @@ from my_app.views.screening.components import CitationScreeningProgressNav
 from my_app.views.screening.document_util_components import (
     DocumentCitationDetailView,
 )
-from my_app.views.screening.l2.components import L2ScreeningBadge
+from my_app.views.screening.l2.components import L2ScreeningStatus
+from my_app.views.screening.progress import L2_PROGRESS, CitationPhaseProgress
 from my_app.views.screening.question_panels import QuestionPanels
 from my_app.views.screening.util import can_start_l2_screening
 from shortcuts import BasePageTemplate
@@ -53,10 +58,7 @@ def render_l2_screening_control(citation_row, review, status_fetcher=None):
         ".l2-pdf-screening-control.d-flex.flex-wrap.align-items-center.gap-2",
         id=l2_screening_control_id(citation_row),
     )[
-        h.div[
-            h.span(".text-muted.me-1")[tdt("L2 screening")],
-            L2ScreeningBadge(citation_row, status_fetcher),
-        ],
+        L2ScreeningStatus(citation_row, status_fetcher),
         button,
     ]
 
@@ -99,9 +101,13 @@ class L2PdfScreeningPage(BasePageTemplate):
                 progress_stats=get_l2_screening_progress_stats(self.review.id),
                 nav_label=tdt("L2 citation navigation"),
             ),
+            phase_progress=CitationPhaseProgress(citation_row, L2_PROGRESS),
             pdf_panel=PdfPanel(citation_row),
             citation_panel=self.render_citation_panel(citation_row),
-            results_panel=self.render_results_panel(citation_row),
+            results_panel=h.fragment[
+                self.render_workflow_details_link(),
+                self.render_results_panel(citation_row),
+            ],
         )
 
     def render_citation_panel(self, citation_row: Citation):
@@ -145,10 +151,29 @@ class L2PdfScreeningPage(BasePageTemplate):
             citation_row, self.review, self.request.user, "l2"
         ).render(tdt("L2 screening results"))
 
+    def render_workflow_details_link(self):
+        try:
+            workflow_id = int(self.request.GET.get("workflow", ""))
+        except ValueError:
+            return None
+        if not Phase2CitationWorkflowRequest.objects.filter(
+            pk=workflow_id, citation=self.citation_row
+        ).exists():
+            return None
+        return h.a(
+            href=reverse(
+                "phase2_citation_workflow_status",
+                args=[self.review.pk, workflow_id],
+            )
+        )[tdt("Citation workflow details")]
+
 
 @route(
     "/reviews/<int:review_id>/screening_l2/rows/<int:row_pk>/details/",
     name="l2_citation_detail",
 )
 class L2PdfScreeningView(DocumentCitationDetailView):
+    def get_queryset(self):
+        return super().get_queryset().add_l2_progress()
+
     template_component = L2PdfScreeningPage

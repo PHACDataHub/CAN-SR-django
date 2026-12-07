@@ -78,10 +78,11 @@ class ScreeningFilterForm(FormControlMixin, SelectMixin, forms.Form):
 
 class ScreeningFilterMixin:
     screening_stage = None
+    filter_form_class = ScreeningFilterForm
 
     @cached_property
     def filter_form(self):
-        return ScreeningFilterForm(self.request.GET)
+        return self.filter_form_class(self.request.GET)
 
     def get_queryset(self):
         return self.filter_form.filter_queryset(
@@ -97,10 +98,7 @@ class ScreeningFilterMixin:
 
 def ScreeningFilters(form, action):
     form.is_valid()
-    filters_active = any(
-        form.cleaned_data.get(name)
-        for name in ("review", "screening", "search")
-    )
+    filters_active = any(form.cleaned_data.values())
     return h.details(".border.rounded.p-3.mb-4", open=filters_active)[
         h.summary[tdt("Filters")],
         h.form(

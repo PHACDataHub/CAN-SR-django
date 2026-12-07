@@ -21,6 +21,11 @@ from my_app.views.screening.filters import (
     ScreeningFilterMixin,
     ScreeningFilters,
 )
+from my_app.views.screening.progress import (
+    L1_PROGRESS,
+    CitationPhaseProgressText,
+    PhaseProgressSummary,
+)
 from my_app.views.screening.refresh import (
     WorkflowListRefreshMixin,
     workflow_refresh_attrs,
@@ -52,6 +57,7 @@ def CitationRowDisplay(citation_row: Citation, review: Review):
     row_id = f"l1-screening-row-{citation_row.id}"
 
     btn_id = f"l1-screening-row-screen-btn-{citation_row.id}"
+    button_markup = None
     if status is ScreeningResultStatus.NOT_STARTED:
         screen_action_url = reverse(
             "l1_citation_process_screening",
@@ -76,7 +82,7 @@ def CitationRowDisplay(citation_row: Citation, review: Review):
             tabindex="-1",
             id=btn_id,
         )[tdt("Screening...")]
-    else:
+    elif status is not ScreeningResultStatus.COMPLETED:
         button_markup = h.button(
             ".btn.btn-outline-secondary.btn-sm.btn-disabled.disabled",
             type="button",
@@ -92,6 +98,7 @@ def CitationRowDisplay(citation_row: Citation, review: Review):
         h.div(".d-flex.justify-content-between.align-items-start.gap-3")[
             h.div(".flex-grow-1")[
                 h.div(".fw-semibold")[citation_row.display_title],
+                CitationPhaseProgressText(citation_row, L1_PROGRESS),
                 (
                     h.div(".text-muted.small.mt-1")[citation_row.abstract]
                     if citation_row.abstract
@@ -118,6 +125,8 @@ def badge_id(citation_row):
 def CitationRowL1StatusBadge(citation_row):
     fetcher = L1ScreeningStatusFetcher.get_instance()
     status = fetcher.get(citation_row.id)
+    if status is ScreeningResultStatus.COMPLETED:
+        return None
     return h.div(
         id=badge_id(citation_row),
         tabindex="-1",
@@ -150,10 +159,6 @@ class L1ScreeningComponent:
         return list(self.page_obj.object_list)
 
     @cached_property
-    def page_row_ids(self):
-        return [row.id for row in self.page_rows]
-
-    @cached_property
     def screening_question_count(self):
         return L1ScreeningQuestion.active_objects.filter(
             review=self.review, disable_screening=False
@@ -162,12 +167,6 @@ class L1ScreeningComponent:
     @cached_property
     def total_citations(self):
         return Citation.objects.filter(dataset__review=self.review).count()
-
-    @cached_property
-    def status_fetcher(self):
-        fetcher = L1ScreeningStatusFetcher.get_instance()
-        fetcher.prefetch_keys(self.page_row_ids)
-        return fetcher
 
     def render(self):
         return h.div(
@@ -187,6 +186,9 @@ class L1ScreeningComponent:
     def render_progress_panel(self):
         return WorkflowProgressPanel(
             "l1-screening-progress-panel",
+            phase_progress=PhaseProgressSummary(
+                self.citation_rows.add_l1_progress(), L1_PROGRESS
+            ),
             metrics=[
                 (tdt("Total citations"), self.total_citations),
                 (tdt("Screening questions"), self.screening_question_count),
@@ -200,6 +202,8 @@ class L1ScreeningComponent:
         )
 
     def render_citations_panel(self):
+        fetcher = L1ScreeningStatusFetcher.get_instance()
+        fetcher.prefetch_keys([row.id for row in self.page_rows])
         rows = [CitationRowDisplay(row, self.review) for row in self.page_rows]
         return PaginatedCitationPanel(
             component_id="l1-screening-component",
@@ -261,6 +265,7 @@ class L1ScreeningBaseView(
             super()
             .get_queryset()
             .filter(dataset__review=self.review)
+            .add_l1_progress()
             .order_by("order", "id")
         )
 

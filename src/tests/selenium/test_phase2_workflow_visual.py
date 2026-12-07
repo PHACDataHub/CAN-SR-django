@@ -19,6 +19,7 @@ from my_app.model_factories import (
     ReviewFactory,
 )
 from my_app.models import ScreeningActions
+from my_app.services.bulk_workflow import check_bulk_workflow_result
 from tests.selenium.visual_comparison_utils import set_viewport
 
 FIXED_TIME = datetime(2026, 1, 15, 15, 30, tzinfo=timezone.utc)
@@ -158,7 +159,7 @@ def test_phase2_launch_screenshots(
         ("bulk", "pending"),
         ("bulk", "mixed"),
         ("bulk", "completed"),
-        ("bulk", "failed"),
+        ("bulk", "completed-with-failures"),
     ],
 )
 def test_phase2_status_screenshots(
@@ -175,7 +176,7 @@ def test_phase2_status_screenshots(
     status = case
     if case == "mixed":
         status = "pending"
-    elif case == "empty":
+    elif case in {"empty", "completed-with-failures"}:
         status = "completed"
     finished_at = None
     if status != "pending":
@@ -199,16 +200,14 @@ def test_phase2_status_screenshots(
         workflow = BulkWorkflowRequestFactory(
             review=review,
             requested_by=admin_user,
-            status=status,
-            finished_at=finished_at,
         )
         child_statuses = [status] * 3
         if case == "empty":
             child_statuses = []
         elif case == "mixed":
             child_statuses = ["completed", "pending", "failed"]
-        elif case == "failed":
-            child_statuses = ["completed", "failed", "completed"]
+        elif case == "completed-with-failures":
+            child_statuses = ["completed", "failed", "failed"]
         for index, child_status in enumerate(child_statuses, start=1):
             child = CitationFactory(
                 dataset=citation.dataset,
@@ -217,13 +216,25 @@ def test_phase2_status_screenshots(
             child_finished_at = None
             if child_status != "pending":
                 child_finished_at = FIXED_TIME
+            current_process = "l2"
+            error = ""
+            if child_status == "failed":
+                error = "L2 screening finished with abandoned results."
+                if index == 2:
+                    current_process = "process_pdf"
+                    error = "PDF processing failed."
             Phase2CitationWorkflowRequestFactory(
                 citation=child,
                 bulk_request=workflow,
                 requested_by=admin_user,
                 status=child_status,
                 finished_at=child_finished_at,
+                current_process=current_process,
+                error=error,
             )
+        check_bulk_workflow_result(workflow.pk)
+        workflow.refresh_from_db()
+        assert workflow.status == status
         url = reverse(
             "phase2_bulk_workflow_status", args=[review.pk, workflow.pk]
         )
