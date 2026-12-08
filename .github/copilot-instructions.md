@@ -141,3 +141,4 @@ We use black/isort to format .py files. It can be run globally, but preferably w
 - When in doubt look for similar examples in the repo
 - Follow existing patterns
 - don't touch git staging area, do not commit and stage changes
+- when adding or modifying UI, run (and update or write if applicable) relevant selenium tests to generate screenshots
