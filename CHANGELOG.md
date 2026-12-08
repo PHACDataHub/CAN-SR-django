@@ -5,6 +5,16 @@ skip the technical section; it records maintenance and development work.
 
 See our [user-facing-issues](https://github.com/PHACDataHub/CAN-SR-django/issues?q=is%3Aissue+state%3Aopen+label%3Auser-facing) for a list of open user-facing features and bugs that we're already aware of. 
 
+## [4.0.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v3.5.0...v4.0.0) (2026-12-08)
+
+
+### User-facing changes
+
+* citation level human validation, closes [#90](https://github.com/PHACDataHub/CAN-SR-django/issues/90) ([#110](https://github.com/PHACDataHub/CAN-SR-django/issues/110)) ([abd2e46](https://github.com/PHACDataHub/CAN-SR-django/commit/abd2e461b4f55f0a854122c748f8d3fea0d26a78))
+* even more task monitoring stuff ([#105](https://github.com/PHACDataHub/CAN-SR-django/issues/105)) ([5738290](https://github.com/PHACDataHub/CAN-SR-django/commit/57382900f79c558a943feb998a8ff406d3168d5a))
+* pdf scroll issue, closes [#89](https://github.com/PHACDataHub/CAN-SR-django/issues/89) ([#106](https://github.com/PHACDataHub/CAN-SR-django/issues/106)) ([d546be1](https://github.com/PHACDataHub/CAN-SR-django/commit/d546be161df515a0e427c56a1c0de4997ec021fa))
+* simplify by only having single human answers per question ([#109](https://github.com/PHACDataHub/CAN-SR-django/issues/109)) ([52a0348](https://github.com/PHACDataHub/CAN-SR-django/commit/52a0348dd6b5b5e39ec5151cdae542d63f80de20))
+
 ## [3.5.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v3.4.0...v3.5.0) (2026-12-03)
 
 
