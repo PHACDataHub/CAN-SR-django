@@ -17,7 +17,7 @@ from my_app.autocompletes import (
 
 class ScreeningFilterForm(FormControlMixin, SelectMixin, forms.Form):
     review = forms.MultipleChoiceField(
-        label=tdt("Human review status"),
+        label=tdt("Human validation status"),
         required=False,
         choices=CitationHumanStatusAutocomplete.choice_dict.items(),
         widget=AutocompleteWidget(

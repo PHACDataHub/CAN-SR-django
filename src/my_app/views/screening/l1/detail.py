@@ -15,6 +15,7 @@ from my_app.views.screening.refresh import (
     WorkflowRefreshButton,
     workflow_refresh_attrs,
 )
+from my_app.views.screening.validation import CitationValidationSection
 from my_app.views.view_utils import MustAccessReviewMixin
 from shortcuts import BasePageTemplate, DetailView, HtpyTemplateMixin
 from shortcuts import breadcrumbs as bc
@@ -116,6 +117,9 @@ class L1CitationScreeningPage(BasePageTemplate):
                     nav_label=tdt("L1 citation navigation"),
                 ),
                 CitationPhaseProgress(self.citation_row, L1_PROGRESS),
+                CitationValidationSection(
+                    self.request, self.citation_row, "l1"
+                ),
                 h.div(".row.g-4", hx_sync="body:replace")[
                     h.div(".col-lg-8")[self.render_citation_panel()],
                     h.div(".col-lg-4")[

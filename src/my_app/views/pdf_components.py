@@ -268,6 +268,7 @@ def PdfWorkflowPageContent(
     pdf_panel,
     citation_panel,
     results_panel,
+    validation=None,
 ):
     return [
         assets,
@@ -284,6 +285,7 @@ def PdfWorkflowPageContent(
             viewer_data,
             progress_navigation,
             phase_progress,
+            validation,
             h.div(".row.g-4.citation-workflow-layout", hx_sync="body:replace")[
                 h.div(".col-lg-9")[pdf_panel],
                 h.div(".col-lg-3.citation-workflow-sidebar")[

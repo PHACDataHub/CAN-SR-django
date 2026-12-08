@@ -7,6 +7,7 @@ from phac_aspc.rules import patch_rules
 from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
+    CitationValidationFactory,
     L1HumanAnswerFactory,
     L1ScreeningResultFactory,
     L2HumanAnswerFactory,
@@ -113,6 +114,8 @@ def test_detail_refresh_updates_one_component_and_preserves_pdf(
         result.explanation = "Updated by the background worker"
         result.save()
         answer_factory(citation=citation, question=result.question)
+        if workflow[0] in {"l1", "l2"}:
+            CitationValidationFactory(citation=citation, stage=workflow[0])
         after = vanilla_client.get(detail_url, headers=headers)
     assert before.status_code == after.status_code == 200
     before_soup = soup_from_str(before.content).find(
@@ -134,7 +137,7 @@ def test_detail_refresh_updates_one_component_and_preserves_pdf(
             "hx-preserve"
         )
     assert after_soup.find(id="modal-slot") is None
-    assert after_soup.find("form") is None
+    assert not after_soup.select("form:not(#citation-validation form)")
     assert after_soup.find("script") is None
     assert len(after_soup.select('[hx-trigger*="every"]')) == 0
 

@@ -6,11 +6,10 @@ from phac_aspc.rules import patch_rules
 from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
-    L1HumanAnswerFactory,
+    CitationValidationFactory,
     L1ScreeningQuestionFactory,
     L1ScreeningQuestionOptionFactory,
     L1ScreeningResultFactory,
-    L2HumanAnswerFactory,
     L2ScreeningQuestionFactory,
     L2ScreeningQuestionOptionFactory,
     L2ScreeningResultFactory,
@@ -34,17 +33,17 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
     CitationFactory(dataset=dataset, title="Unanswered citation")
     CitationFactory()  # Another review must not affect the totals.
 
-    for question_factory, option_factory, answer_factory, result_factory in (
+    for validation_stage, question_factory, option_factory, result_factory in (
         (
+            "l1",
             L1ScreeningQuestionFactory,
             L1ScreeningQuestionOptionFactory,
-            L1HumanAnswerFactory,
             L1ScreeningResultFactory,
         ),
         (
+            "l2",
             L2ScreeningQuestionFactory,
             L2ScreeningQuestionOptionFactory,
-            L2HumanAnswerFactory,
             L2ScreeningResultFactory,
         ),
     ):
@@ -55,12 +54,7 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
         screen_in = option_factory(
             question=question, screening_action=ScreeningActions.ScreenIn
         )
-        screen_out = option_factory(
-            question=question, screening_action=ScreeningActions.ScreenOut
-        )
-        answer_factory(
-            citation=included, question=question, selected_option=screen_in
-        )
+        CitationValidationFactory(citation=included, stage=validation_stage)
         result_factory(
             citation=included,
             question=question,
@@ -68,11 +62,9 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
             status=ScreeningResultStatus.COMPLETED,
             confidence=0,
         )
-        option = screen_in
-        if question_factory == L2ScreeningQuestionFactory:
-            option = screen_out
-        answer_factory(
-            citation=excluded, question=question, selected_option=option
+        decision = "out" if validation_stage == "l2" else "in"
+        CitationValidationFactory(
+            citation=excluded, stage=validation_stage, decision=decision
         )
 
     if stage == "l1":

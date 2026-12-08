@@ -7,6 +7,7 @@ from django.db.models import (
     CharField,
     Choices,
     Count,
+    Exists,
     F,
     IntegerField,
     OuterRef,
@@ -28,10 +29,12 @@ from data_fetcher.util import get_request
 from phac_aspc.vanilla import group_by
 
 from my_app.models import (
+    AIValidation,
     Citation,
     CitationAIStatus,
     CitationHumanStatus,
     CitationStatus,
+    CitationValidation,
     FigureExtractionResult,
     L1HumanAnswer,
     L1ScreeningQuestion,
@@ -52,6 +55,8 @@ from my_app.models import (
     ScreeningActions,
     ScreeningResultStatus,
     TextExtractionResult,
+    ValidationDecision,
+    ValidationStage,
 )
 from shortcuts import logger
 
@@ -139,6 +144,24 @@ class ScreeningMetric:
         return self._ratio(
             self.true_negatives, self.true_negatives + self.false_negatives
         )
+
+
+def get_citation_validation_metrics(citations, stage):
+    validations = CitationValidation.objects.filter(
+        citation__in=citations.order_by(),
+        stage=stage,
+        ai_decision__isnull=False,
+        decision__isnull=False,
+    )
+    metric = ScreeningMetric()
+    for validation in validations.iterator():
+        metric.add_observation(
+            validation.ai_decision == AIValidation.Correct,
+            validation.decision == ValidationDecision.In,
+            validation.ai_screened_in,
+        )
+    metric.missing = citations.count() - metric.observations
+    return metric
 
 
 def get_screening_answer_metrics(
@@ -416,7 +439,9 @@ def get_citations_for_stage(review_id: int, stage: ReviewStage | None = None):
         if not L1ScreeningQuestion.active_objects.filter(
             review_id=review_id, disable_screening=False
         ).exists():
-            return citations
+            return citations.add_l1_human_status().exclude(
+                l1_human_status=CitationHumanStatus.Out
+            )
         return citations.add_l1_overall_status().filter(
             l1_overall_status=CitationStatus.In
         )
@@ -425,7 +450,9 @@ def get_citations_for_stage(review_id: int, stage: ReviewStage | None = None):
         if not L2ScreeningQuestion.active_objects.filter(
             review_id=review_id, disable_screening=False
         ).exists():
-            return citations
+            return citations.add_l2_human_status().exclude(
+                l2_human_status=CitationHumanStatus.Out
+            )
         return citations.add_l2_overall_status().filter(
             l2_overall_status=CitationStatus.In
         )
@@ -623,7 +650,7 @@ def _get_screening_progress_stats(
     review_id: int,
     question_model: type,
     result_relation_name: str,
-    human_answer_relation_name: str,
+    validation_stage: ValidationStage,
     stage: ReviewStage,
 ):
     question_count = question_model.active_objects.filter(
@@ -631,14 +658,6 @@ def _get_screening_progress_stats(
     ).count()
     citations = get_citations_for_stage(review_id, stage)
     total_citations = citations.count()
-
-    if question_count == 0:
-        return CitationScreeningProgressStats(
-            total_citations=total_citations,
-            incomplete_citations=total_citations,
-            completed_not_human_reviewed_citations=0,
-            human_reviewed_citations=0,
-        )
 
     status_field = f"{result_relation_name}__status"
     rows = citations.annotate(
@@ -661,25 +680,24 @@ def _get_screening_progress_stats(
             ),
             distinct=True,
         ),
-        human_reviewed_count=Count(
-            f"{human_answer_relation_name}__question",
-            filter=Q(
-                **{
-                    f"{human_answer_relation_name}__question__deletion_time__isnull": True
-                }
-            ),
-            distinct=True,
+        human_reviewed=Exists(
+            CitationValidation.objects.filter(
+                citation_id=OuterRef("pk"),
+                stage=validation_stage,
+                decision__isnull=False,
+            )
         ),
-    ).values("result_count", "completed_count", "human_reviewed_count")
+    ).values("result_count", "completed_count", "human_reviewed")
 
     completed_not_human_reviewed_citations = 0
     human_reviewed_citations = 0
     for row in rows:
         is_complete = (
-            row["result_count"] >= question_count
+            question_count > 0
+            and row["result_count"] >= question_count
             and row["completed_count"] >= question_count
         )
-        if row["human_reviewed_count"] >= question_count:
+        if row["human_reviewed"]:
             human_reviewed_citations += 1
         elif is_complete:
             completed_not_human_reviewed_citations += 1
@@ -704,7 +722,7 @@ def get_l1_screening_progress_stats(review_id: int):
         review_id,
         L1ScreeningQuestion,
         "l1screeningresult",
-        "l1humananswer",
+        ValidationStage.L1,
         ReviewStage.L1_SCREENING,
     )
 
@@ -715,7 +733,7 @@ def get_l2_screening_progress_stats(review_id: int):
         review_id,
         L2ScreeningQuestion,
         "l2screeningresult",
-        "l2humananswer",
+        ValidationStage.L2,
         ReviewStage.L2_SCREENING,
     )
 

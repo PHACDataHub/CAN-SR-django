@@ -1,18 +1,16 @@
 from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
+    CitationValidationFactory,
     DocumentFactory,
     FigureExtractionResultFactory,
     L1ScreeningQuestionFactory,
     L1ScreeningQuestionOptionFactory,
-    L2HumanAnswerFactory,
     L2ScreeningQuestionFactory,
-    L2ScreeningQuestionOptionFactory,
     ParameterFactory,
     ReviewFactory,
     TextExtractionResultFactory,
 )
-from my_app.models import ScreeningActions
 
 
 def bulk_context(phase, count=2):
@@ -25,10 +23,7 @@ def bulk_context(phase, count=2):
     else:
         question = ParameterFactory(review=review)
         option = None
-        l2 = L2ScreeningQuestionFactory(review=review)
-        include = L2ScreeningQuestionOptionFactory(
-            question=l2, screening_action=ScreeningActions.ScreenIn
-        )
+        L2ScreeningQuestionFactory(review=review)
         for citation in citations:
             citation.document = DocumentFactory()
             citation.save()
@@ -38,7 +33,5 @@ def bulk_context(phase, count=2):
             FigureExtractionResultFactory(
                 document=citation.document, status="completed"
             )
-            L2HumanAnswerFactory(
-                citation=citation, question=l2, selected_option=include
-            )
+            CitationValidationFactory(citation=citation, stage="l2")
     return review, citations, question, option

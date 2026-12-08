@@ -6,6 +6,7 @@ from my_app.constants import DEFAULT_CONFIDENCE
 from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
+    CitationValidationFactory,
     L1HumanAnswerFactory,
     L1ScreeningQuestionFactory,
     L1ScreeningQuestionOptionFactory,
@@ -40,6 +41,7 @@ class ScreeningLayer(NamedTuple):
     result_factory: type
     critical_result_model: type
     stage: ReviewStage
+    validation_stage: str
 
 
 @pytest.fixture(
@@ -52,6 +54,7 @@ class ScreeningLayer(NamedTuple):
                 L1ScreeningResultFactory,
                 L1CriticalScreeningResult,
                 ReviewStage.L2_SCREENING,
+                "l1",
             ),
             id="L1-answers-for-L2",
         ),
@@ -63,6 +66,7 @@ class ScreeningLayer(NamedTuple):
                 L2ScreeningResultFactory,
                 L2CriticalScreeningResult,
                 ReviewStage.PARAMETER_EXTRACTION,
+                "l2",
             ),
             id="L2-answers-for-parameters",
         ),
@@ -72,10 +76,25 @@ def screening_layer(request):
     return request.param
 
 
+def make_confirmed_ai(layer, citation, question, option):
+    result = layer.result_factory(
+        citation=citation,
+        question=question,
+        selected_option=option,
+        status=ScreeningResultStatus.COMPLETED,
+        confidence=DEFAULT_CONFIDENCE,
+    )
+    layer.critical_result_model.objects.create(
+        initial_result=result,
+        status=ScreeningResultStatus.COMPLETED,
+        confidence=DEFAULT_CONFIDENCE,
+    )
+
+
 def test_stage_filter_requires_a_passing_answer_to_every_active_question(
     screening_layer,
 ):
-    # Human and confirmed AI answers can cover separate questions; every question must pass.
+    # Confirmed AI inclusion requires a passing result for every active question.
     layer = screening_layer
     review = ReviewFactory()
     dataset = CitationDatasetFactory(review=review)
@@ -95,28 +114,9 @@ def test_stage_filter_requires_a_passing_answer_to_every_active_question(
     )
 
     for citation in (included, missing_answer, excluded_answer):
-        layer.human_factory(
-            citation=citation,
-            question=first_question,
-            selected_option=first_in,
-        )
-    result = layer.result_factory(
-        citation=included,
-        question=second_question,
-        selected_option=second_in,
-        status=ScreeningResultStatus.COMPLETED,
-        confidence=DEFAULT_CONFIDENCE,
-    )
-    layer.critical_result_model.objects.create(
-        initial_result=result,
-        status=ScreeningResultStatus.COMPLETED,
-        confidence=DEFAULT_CONFIDENCE,
-    )
-    layer.human_factory(
-        citation=excluded_answer,
-        question=second_question,
-        selected_option=second_out,
-    )
+        make_confirmed_ai(layer, citation, first_question, first_in)
+    make_confirmed_ai(layer, included, second_question, second_in)
+    make_confirmed_ai(layer, excluded_answer, second_question, second_out)
 
     assert list(get_citations_for_stage(review.id, layer.stage)) == [included]
     assert list(
@@ -144,8 +144,11 @@ def test_stage_filter_human_exclusion_overrides_ai_inclusion(screening_layer):
         selected_option=screened_in,
         status=ScreeningResultStatus.COMPLETED,
     )
-    layer.human_factory(
-        citation=citation, question=question, selected_option=screened_out
+    CitationValidationFactory(
+        citation=citation,
+        stage=layer.validation_stage,
+        ai_decision="incorrect",
+        decision="out",
     )
 
     assert not get_citations_for_stage(
@@ -169,8 +172,10 @@ def test_stage_filter_human_inclusion_overrides_ai_exclusion(screening_layer):
         selected_option=screened_out,
         status=ScreeningResultStatus.COMPLETED,
     )
-    layer.human_factory(
-        citation=citation, question=question, selected_option=screened_in
+    CitationValidationFactory(
+        citation=citation,
+        stage=layer.validation_stage,
+        ai_decision="incorrect",
     )
 
     assert list(
@@ -195,16 +200,10 @@ def test_stage_filter_ignores_deleted_questions_and_their_answers(
         question=deleted_question,
         screening_action=ScreeningActions.ScreenOut,
     )
-    layer.human_factory(
-        citation=included,
-        question=active_question,
-        selected_option=active_option,
-    )
+    make_confirmed_ai(layer, included, active_question, active_option)
     for citation in (included, missing_active_answer):
-        layer.human_factory(
-            citation=citation,
-            question=deleted_question,
-            selected_option=deleted_question_option,
+        make_confirmed_ai(
+            layer, citation, deleted_question, deleted_question_option
         )
     deleted_question.soft_delete()
 
@@ -232,11 +231,7 @@ def test_stage_filter_disabled_question_ignores_missing_and_excluding_answers(
         question=disabled_question, screening_action=ScreeningActions.ScreenOut
     )
     for citation in (no_disabled_answer, human_excluded, ai_excluded):
-        layer.human_factory(
-            citation=citation,
-            question=active_question,
-            selected_option=active_in,
-        )
+        make_confirmed_ai(layer, citation, active_question, active_in)
     layer.human_factory(
         citation=human_excluded,
         question=disabled_question,
@@ -321,10 +316,8 @@ def test_stage_filter_navigation_and_metrics_use_screened_citations(
         question=question, screening_action=ScreeningActions.ScreenIn
     )
     for citation in (first, last):
-        layer.human_factory(
-            citation=citation,
-            question=question,
-            selected_option=screened_in,
+        CitationValidationFactory(
+            citation=citation, stage=layer.validation_stage
         )
 
     assert get_adjacent_citation_ids(first.id, layer.stage) == (None, last.id)

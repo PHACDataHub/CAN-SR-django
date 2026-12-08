@@ -5,6 +5,7 @@ import pytest
 from my_app.constants import DEFAULT_CONFIDENCE
 from my_app.model_factories import (
     CitationFactory,
+    CitationValidationFactory,
     L1HumanAnswerFactory,
     L1ScreeningQuestionFactory,
     L1ScreeningQuestionOptionFactory,
@@ -124,7 +125,6 @@ def test_no_active_answers_is_unanswered(layer):
     assert get_status(layer, citation) == CitationStatus.Unanswered
 
 
-@pytest.mark.parametrize("source", ["human", "ai"])
 @pytest.mark.parametrize(
     "action, expected",
     [
@@ -132,14 +132,11 @@ def test_no_active_answers_is_unanswered(layer):
         (ScreeningActions.ScreenOut, CitationStatus.Out),
     ],
 )
-def test_single_source_decision(layer, source, action, expected):
+def test_ai_decision(layer, action, expected):
     # Each source can independently decide a citation using a valid answer.
     citation = CitationFactory()
     question = layer.question_factory(review=citation.dataset.review)
-    if source == "human":
-        make_human(layer, citation, question, action)
-    else:
-        make_ai(layer, citation, question, action)
+    make_ai(layer, citation, question, action)
     assert get_status(layer, citation) == expected
 
 
@@ -224,19 +221,15 @@ def test_ai_threshold_fallback_and_equality(
     assert get_status(layer, citation) == expected
 
 
-@pytest.mark.parametrize("source", ["human", "ai"])
 @pytest.mark.parametrize("invalid", ["deleted", "wrong_question"])
 @pytest.mark.parametrize(
     "action", [ScreeningActions.ScreenIn, ScreeningActions.ScreenOut]
 )
-def test_invalid_options_are_ambiguous(layer, source, invalid, action):
+def test_invalid_options_are_ambiguous(layer, invalid, action):
     # Invalid options supply no decision, but their records prevent Unanswered.
     citation = CitationFactory()
     question = layer.question_factory(review=citation.dataset.review)
-    if source == "human":
-        answer = make_human(layer, citation, question, action)
-    else:
-        answer = make_ai(layer, citation, question, action)
+    answer = make_ai(layer, citation, question, action)
     if invalid == "deleted":
         answer.selected_option.soft_delete()
     else:
@@ -276,7 +269,18 @@ def test_human_overrides_conflicting_ai(layer, human_action, expected):
         opposite = ScreeningActions.ScreenIn
     make_ai(layer, citation, question, opposite)
     make_human(layer, citation, question, human_action)
+    assert get_status(layer, citation) != expected
+    validation = CitationValidationFactory(
+        citation=citation,
+        stage=layer.stage,
+        ai_decision="incorrect",
+        decision=expected,
+    )
     assert get_status(layer, citation) == expected
+    validation.ai_decision = None
+    validation.decision = None
+    validation.save()
+    assert get_status(layer, citation) != expected
 
 
 @pytest.mark.parametrize(
@@ -295,47 +299,38 @@ def test_invalid_human_allows_valid_ai_fallback(layer, action, expected):
     assert get_status(layer, citation) == expected
 
 
-@pytest.mark.parametrize("source", ["human", "ai"])
-@pytest.mark.parametrize("exclusion_source", ["human", "ai"])
-def test_inclusion_requires_every_question_but_exclusion_is_immediate(
-    layer, source, exclusion_source
+def test_partial_ai_inclusion_is_ambiguous_but_ai_exclusion_is_immediate(
+    layer,
 ):
-    # Partial coverage is ambiguous, while any decisive exclusion wins over
-    # gaps.
     citation = CitationFactory()
-    question = layer.question_factory(review=citation.dataset.review)
-    missing = layer.question_factory(review=citation.dataset.review)
-    if source == "human":
-        make_human(layer, citation, question)
-    else:
-        make_ai(layer, citation, question)
+    review = citation.dataset.review
+    first = layer.question_factory(review=review)
+    second = layer.question_factory(review=review)
+    make_ai(layer, citation, first)
+    make_human(layer, citation, second)
     assert get_status(layer, citation) == CitationStatus.Ambiguous
-    if exclusion_source == "human":
-        make_human(layer, citation, missing, ScreeningActions.ScreenOut)
-    else:
-        make_ai(layer, citation, missing, ScreeningActions.ScreenOut)
+    make_ai(layer, citation, second, ScreeningActions.ScreenOut)
     assert get_status(layer, citation) == CitationStatus.Out
 
 
-def test_invalid_human_without_ai_is_ambiguous(layer):
-    citation = CitationFactory()
-    question = layer.question_factory(review=citation.dataset.review)
-    answer = make_human(layer, citation, question)
-    answer.selected_option.soft_delete()
-    assert get_status(layer, citation) == CitationStatus.Ambiguous
-
-
-def test_stage_filter_uses_combined_confirmed_inclusions(layer):
-    # Stage eligibility must fill human gaps with confirmed AI and reject
-    # ambiguity.
+def test_validation_controls_next_stage_eligibility(layer):
     included = CitationFactory()
-    ambiguous = CitationFactory(dataset=included.dataset)
-    first = layer.question_factory(review=included.dataset.review)
-    second = layer.question_factory(review=included.dataset.review)
-    for citation in [included, ambiguous]:
-        make_human(layer, citation, first)
-    make_ai(layer, included, second)
-    make_ai(layer, ambiguous, second, with_critical=False)
+    excluded = CitationFactory(dataset=included.dataset)
+    question = layer.question_factory(review=included.dataset.review)
+    make_ai(layer, included, question, ScreeningActions.ScreenOut)
+    make_ai(layer, excluded, question)
+    CitationValidationFactory(
+        citation=included,
+        stage=layer.stage,
+        ai_decision="incorrect",
+        decision="in",
+    )
+    CitationValidationFactory(
+        citation=excluded,
+        stage=layer.stage,
+        ai_decision="incorrect",
+        decision="out",
+    )
     stage = ReviewStage.L2_SCREENING
     if layer.stage == "l2":
         stage = ReviewStage.PARAMETER_EXTRACTION
@@ -344,99 +339,18 @@ def test_stage_filter_uses_combined_confirmed_inclusions(layer):
     ) == [included]
 
 
-@pytest.mark.parametrize("source", ["human", "ai"])
-def test_inactive_and_other_review_questions_are_ignored(layer, source):
-    # Ignored answers must neither exclude citations nor count as active
-    # answers.
+def test_inactive_and_other_review_questions_are_ignored(layer):
     citation = CitationFactory()
-    active = layer.question_factory(review=citation.dataset.review)
-    ignored = [
-        layer.question_factory(review=citation.dataset.review),
-        layer.question_factory(
-            review=citation.dataset.review, disable_screening=True
-        ),
-        layer.question_factory(),
-    ]
-    ignored[0].soft_delete()
-    for question in ignored:
-        if source == "human":
-            make_human(layer, citation, question, ScreeningActions.ScreenOut)
-        else:
-            make_ai(layer, citation, question, ScreeningActions.ScreenOut)
+    review = citation.dataset.review
+    active = layer.question_factory(review=review)
+    deleted = layer.question_factory(review=review)
+    disabled = layer.question_factory(review=review, disable_screening=True)
+    deleted.soft_delete()
+    for question in [deleted, disabled, layer.question_factory()]:
+        make_ai(layer, citation, question, ScreeningActions.ScreenOut)
     assert get_status(layer, citation) == CitationStatus.Unanswered
-    make_human(layer, citation, active)
+    make_ai(layer, citation, active)
     assert get_status(layer, citation) == CitationStatus.In
-    active.soft_delete()
-    assert get_status(layer, citation) == CitationStatus.Unanswered
-
-
-@pytest.mark.parametrize("source", ["human", "ai"])
-def test_other_citation_answers_are_ignored(layer, source):
-    # Shared questions must not allow answers to leak between citations.
-    citation = CitationFactory()
-    other = CitationFactory(dataset=citation.dataset)
-    question = layer.question_factory(review=citation.dataset.review)
-    if source == "human":
-        make_human(layer, other, question, ScreeningActions.ScreenOut)
-    else:
-        make_ai(layer, other, question, ScreeningActions.ScreenOut)
-    assert get_status(layer, citation) == CitationStatus.Unanswered
-
-
-def test_disjoint_sources_cannot_be_combined_from_aggregate_statuses(layer):
-    # This test proves you can't derive overall status from human and AI status aggregates
-    covered = CitationFactory()
-    incomplete = CitationFactory(dataset=covered.dataset)
-    first = layer.question_factory(review=covered.dataset.review)
-    second = layer.question_factory(review=covered.dataset.review)
-    make_human(layer, covered, first)
-    make_ai(layer, covered, second)
-    make_human(layer, incomplete, first)
-    make_ai(layer, incomplete, first)
-    queryset = getattr(Citation.objects, f"add_{layer.stage}_overall_status")()
-    queryset = getattr(queryset, f"add_{layer.stage}_ai_status")()
-    queryset = getattr(queryset, f"add_{layer.stage}_human_status")()
-    for citation in queryset.filter(pk__in=[covered.pk, incomplete.pk]):
-        assert (
-            getattr(citation, f"{layer.stage}_ai_status")
-            == CitationAIStatus.NotScreenedYet
-        )
-        assert (
-            getattr(citation, f"{layer.stage}_human_status")
-            == CitationHumanStatus.Unanswered
-        )
-    assert get_status(layer, covered) == CitationStatus.In
-    assert get_status(layer, incomplete) == CitationStatus.Ambiguous
-
-
-def test_partial_human_override_cannot_be_inferred_from_aggregate_statuses(
-    layer,
-):
-    # Matching source summaries hide whether humans override the AI exclusion
-    # or another question.
-    overridden = CitationFactory()
-    excluded = CitationFactory(dataset=overridden.dataset)
-    first = layer.question_factory(review=overridden.dataset.review)
-    second = layer.question_factory(review=overridden.dataset.review)
-    for citation in [overridden, excluded]:
-        make_ai(layer, citation, first, ScreeningActions.ScreenOut)
-        make_ai(layer, citation, second)
-    make_human(layer, overridden, first)
-    make_human(layer, excluded, second)
-    queryset = getattr(Citation.objects, f"add_{layer.stage}_overall_status")()
-    queryset = getattr(queryset, f"add_{layer.stage}_ai_status")()
-    queryset = getattr(queryset, f"add_{layer.stage}_human_status")()
-    for citation in queryset.filter(pk__in=[overridden.pk, excluded.pk]):
-        assert (
-            getattr(citation, f"{layer.stage}_ai_status")
-            == CitationAIStatus.AutoExcluded
-        )
-        assert (
-            getattr(citation, f"{layer.stage}_human_status")
-            == CitationHumanStatus.Unanswered
-        )
-    assert get_status(layer, overridden) == CitationStatus.In
-    assert get_status(layer, excluded) == CitationStatus.Out
 
 
 @pytest.mark.parametrize("citation_count", [1, 10])
@@ -449,9 +363,8 @@ def test_annotation_is_optional_chainable_and_uses_one_query(
     citations = [first] + CitationFactory.create_batch(
         citation_count - 1, dataset=first.dataset
     )
-    question = layer.question_factory(review=first.dataset.review)
     for citation in citations:
-        make_human(layer, citation, question)
+        CitationValidationFactory(citation=citation, stage=layer.stage)
     assert not hasattr(Citation.objects.get(pk=first.pk), layer.field)
     other_stage = "l2"
     if layer.stage == "l2":

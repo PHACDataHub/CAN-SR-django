@@ -258,3 +258,14 @@ class Phase2CitationWorkflowRequestFactory(factory.django.DjangoModelFactory):
         model = "my_app.Phase2CitationWorkflowRequest"
 
     citation = factory.SubFactory(CitationFactory)
+
+
+class CitationValidationFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = "my_app.CitationValidation"
+
+    citation = factory.SubFactory(CitationFactory)
+    user = factory.SubFactory(UserFactory)
+    stage = "l1"
+    ai_decision = "correct"
+    decision = "in"

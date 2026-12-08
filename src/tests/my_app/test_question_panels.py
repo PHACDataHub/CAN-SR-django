@@ -159,7 +159,8 @@ def test_human_answer_without_ai_and_after_ai_restart(
     )
     panel = get_panel(vanilla_client, stage, data)
     assert panel.select_one(".badge").get_text() == "Human"
-    assert "Edit answer" in panel.get_text()
+    label = "Edit answer" if stage == "parameters" else "Modify human answer"
+    assert label in panel.get_text()
     # An open human form must survive an AI result being replaced or removed.
     RESULT_MODELS[stage].objects.create(
         citation=data.citation, question=data.question
@@ -382,7 +383,7 @@ def test_pending_ai_cannot_be_validated(vanilla_client, stage):
 
 
 @pytest.mark.parametrize("stage", STAGES)
-def test_human_only_answers_count_as_reviewed(vanilla_client, stage):
+def test_human_only_answers_do_not_validate_screening(vanilla_client, stage):
     data = panel_case(stage, "human-only")
     with patch_rules(can_access_review=True):
         response = vanilla_client.get(
@@ -393,7 +394,8 @@ def test_human_only_answers_count_as_reviewed(vanilla_client, stage):
     progress = BeautifulSoup(response.content, "html.parser").select_one(
         '[role="progressbar"]'
     )
-    assert progress["aria-valuenow"] == "100"
+    percent = "100" if stage == "parameters" else "0"
+    assert progress["aria-valuenow"] == percent
     assert (
         not RESULT_MODELS[stage]
         .objects.filter(citation=data.citation)

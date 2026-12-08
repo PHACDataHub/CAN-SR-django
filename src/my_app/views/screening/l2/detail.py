@@ -26,6 +26,7 @@ from my_app.views.screening.l2.components import L2ScreeningStatus
 from my_app.views.screening.progress import L2_PROGRESS, CitationPhaseProgress
 from my_app.views.screening.question_panels import QuestionPanels
 from my_app.views.screening.util import can_start_l2_screening
+from my_app.views.screening.validation import CitationValidationSection
 from shortcuts import BasePageTemplate
 from shortcuts import breadcrumbs as bc
 from shortcuts import reverse, tdt
@@ -102,6 +103,9 @@ class L2PdfScreeningPage(BasePageTemplate):
                 nav_label=tdt("L2 citation navigation"),
             ),
             phase_progress=CitationPhaseProgress(citation_row, L2_PROGRESS),
+            validation=CitationValidationSection(
+                self.request, citation_row, "l2"
+            ),
             pdf_panel=PdfPanel(citation_row),
             citation_panel=self.render_citation_panel(citation_row),
             results_panel=h.fragment[

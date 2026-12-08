@@ -15,11 +15,10 @@ from proj.util import MissingPreconditionError
 from my_app.model_factories import (
     BulkWorkflowRequestFactory,
     CitationFactory,
+    CitationValidationFactory,
     DocumentFactory,
     FigureExtractionResultFactory,
-    L1HumanAnswerFactory,
     L1ScreeningQuestionFactory,
-    L1ScreeningQuestionOptionFactory,
     L2ScreeningQuestionFactory,
     L2ScreeningQuestionOptionFactory,
     L2ScreeningResultFactory,
@@ -35,7 +34,6 @@ from my_app.models import (
     L2ScreeningResult,
     PdfFromDOIRequest,
     Phase2CitationWorkflowRequest,
-    ScreeningActions,
     TextExtractionResult,
     WorkflowStatus,
 )
@@ -76,13 +74,8 @@ def queue_screening(citation):
 
 def included_citation(review):
     citation = CitationFactory(dataset__review=review)
-    question = L1ScreeningQuestionFactory(review=review)
-    option = L1ScreeningQuestionOptionFactory(
-        question=question, screening_action=ScreeningActions.ScreenIn
-    )
-    L1HumanAnswerFactory(
-        citation=citation, question=question, selected_option=option
-    )
+    L1ScreeningQuestionFactory(review=citation.dataset.review)
+    CitationValidationFactory(citation=citation)
     return citation
 
 
@@ -598,18 +591,8 @@ def test_full_download_processing_screening_pipeline_with_database_worker(
     ):
         with django_capture_on_commit_callbacks(execute=True):
             if bulk:
-                l1_question = L1ScreeningQuestionFactory(
-                    review=citation.dataset.review
-                )
-                l1_option = L1ScreeningQuestionOptionFactory(
-                    question=l1_question,
-                    screening_action=ScreeningActions.ScreenIn,
-                )
-                L1HumanAnswerFactory(
-                    citation=citation,
-                    question=l1_question,
-                    selected_option=l1_option,
-                )
+                L1ScreeningQuestionFactory(review=citation.dataset.review)
+                CitationValidationFactory(citation=citation)
                 parent = QueueBulkWorkflowService(
                     citation.dataset.review
                 ).perform()
@@ -822,13 +805,8 @@ def test_bulk_l2_replaces_existing_results_only_when_requested(
 ):
     citation, question, _ = screening_context()
     review = citation.dataset.review
-    l1_question = L1ScreeningQuestionFactory(review=review)
-    include = L1ScreeningQuestionOptionFactory(
-        question=l1_question, screening_action=ScreeningActions.ScreenIn
-    )
-    L1HumanAnswerFactory(
-        citation=citation, question=l1_question, selected_option=include
-    )
+    L1ScreeningQuestionFactory(review=citation.dataset.review)
+    CitationValidationFactory(citation=citation)
     existing = L2ScreeningResultFactory(
         citation=citation, question=question, status="completed"
     )

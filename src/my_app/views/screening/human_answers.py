@@ -196,7 +196,10 @@ class HumanAnswerFormView:
         response["HX-Retarget"] = f"#{self.control_id}"
         response["HX-Reswap"] = "morph:outerHTML"
         response["HX-Reselect"] = f"#{self.control_id}"
-        response["HX-Trigger-After-Settle"] = "modal-close"
+        triggers = "modal-close"
+        if self.stage != "parameters":
+            triggers += ", citation-answer-saved"
+        response["HX-Trigger-After-Settle"] = triggers
         return response
 
 
