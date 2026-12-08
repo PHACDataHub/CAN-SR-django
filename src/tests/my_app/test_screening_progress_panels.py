@@ -169,3 +169,80 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
         **human_counts,
         "Ambiguous": "0",
     }
+
+
+@pytest.mark.parametrize(
+    (
+        "stage",
+        "question_factory",
+        "result_factory",
+        "page_route",
+        "partial_route",
+    ),
+    [
+        (
+            "l1",
+            L1ScreeningQuestionFactory,
+            L1ScreeningResultFactory,
+            "l1_citations_list",
+            "l1_citations_list_partial",
+        ),
+        (
+            "l2",
+            L2ScreeningQuestionFactory,
+            L2ScreeningResultFactory,
+            "l2_citations_list",
+            "l2_citations_list_partial",
+        ),
+    ],
+)
+def test_filtered_screening_progress_spans_all_pages(
+    vanilla_client,
+    stage,
+    question_factory,
+    result_factory,
+    page_route,
+    partial_route,
+):
+    review = ReviewFactory(disable_filtering=True)
+    dataset = CitationDatasetFactory(review=review)
+    question = question_factory(review=review)
+    citations = CitationFactory.create_batch(
+        11, dataset=dataset, title="Match"
+    )
+    CitationFactory(dataset=dataset, title="Excluded by search")
+    CitationValidationFactory(citation=citations[0], stage=stage)
+    CitationValidationFactory(citation=citations[1], stage=stage)
+    for citation in (citations[1], citations[2]):
+        result_factory(
+            citation=citation,
+            question=question,
+            status=ScreeningResultStatus.COMPLETED,
+        )
+
+    with patch_rules(can_access_review=True):
+        responses = [
+            vanilla_client.get(reverse(route, args=[review.pk]), params)
+            for route, params in [
+                (page_route, {"search": "Match"}),
+                (partial_route, {"search": "Match", "page": 2}),
+                (page_route, {"search": "No results"}),
+            ]
+        ]
+
+    for response, expected in zip(
+        responses, [("2", "1", "8")] * 2 + [("0", "0", "0")]
+    ):
+        assert response.status_code == 200
+        soup = soup_from_str(response.content)
+        progress = soup.find(id=f"{stage}-filtered-screening-progress")
+        assert (
+            tuple(value.get_text() for value in progress.select("dd"))
+            == expected
+        )
+        expected_colors = []
+        if expected[0] != "0":
+            expected_colors = ["bg-success", "bg-warning", "bg-secondary"]
+        assert [
+            bar["class"][-1] for bar in progress.select(".progress-bar")
+        ] == expected_colors
