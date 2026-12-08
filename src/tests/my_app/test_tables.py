@@ -11,6 +11,7 @@ from phac_aspc.rules import patch_rules
 from my_app.model_factories import (
     CitationDatasetColumnFactory,
     CitationFactory,
+    CitationValidationFactory,
     L1HumanAnswerFactory,
     L1ScreeningResultFactory,
     L2HumanAnswerFactory,
@@ -94,9 +95,7 @@ def test_citation_defaults_and_dataset_selection(vanilla_client):
 def test_citation_filter_only_applies_to_enabled_columns(vanilla_client):
     first = CitationFactory()
     other = CitationFactory(dataset=first.dataset)
-    answer = L1HumanAnswerFactory(citation=first)
-    answer.selected_option.screening_action = ScreeningActions.ScreenIn
-    answer.selected_option.save()
+    CitationValidationFactory(citation=first)
     params = {"filter_form_l1_human_status-status": CitationHumanStatus.In}
     url = reverse("citation_table", args=[first.dataset.review_id])
     with patch_rules(can_access_review=True):
@@ -113,6 +112,22 @@ def test_citation_filter_only_applies_to_enabled_columns(vanilla_client):
         'name="filter_form_l1_human_status-status"'
         not in disabled.content.decode()
     )
+
+
+def test_citation_validation_columns_filter_by_agreement(vanilla_client):
+    first = CitationValidationFactory(
+        stage="l2", ai_decision="incorrect"
+    ).citation
+    other = CitationFactory(dataset=first.dataset)
+    CitationValidationFactory(citation=other, stage="l2")
+    url = reverse("citation_table", args=[first.dataset.review_id])
+    params = {"filter_form_l2_validation-status": "incorrect"}
+    with patch_rules(can_access_review=True):
+        response = vanilla_client.get(
+            url, selection("l2_validation", **params)
+        )
+    assert list(response.context["page_obj"]) == [first]
+    assert b"Invalidated AI decision" in response.content
 
 
 def test_sort_and_invalid_inputs(vanilla_client):

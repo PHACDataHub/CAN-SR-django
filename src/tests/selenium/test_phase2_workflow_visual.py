@@ -10,15 +10,13 @@ import pytest
 from my_app.model_factories import (
     BulkWorkflowRequestFactory,
     CitationFactory,
-    L1HumanAnswerFactory,
+    CitationValidationFactory,
     L1ScreeningQuestionFactory,
-    L1ScreeningQuestionOptionFactory,
     L2ScreeningQuestionFactory,
     L2ScreeningQuestionOptionFactory,
     Phase2CitationWorkflowRequestFactory,
     ReviewFactory,
 )
-from my_app.models import ScreeningActions
 from my_app.services.bulk_workflow import check_bulk_workflow_result
 from tests.selenium.visual_comparison_utils import set_viewport
 
@@ -55,13 +53,8 @@ def workflow_context():
         dataset__review=review,
         title="Community-based interventions to reduce respiratory illness among older adults: a systematic review of randomized studies",
     )
-    question = L1ScreeningQuestionFactory(review=review)
-    option = L1ScreeningQuestionOptionFactory(
-        question=question, screening_action=ScreeningActions.ScreenIn
-    )
-    L1HumanAnswerFactory(
-        citation=citation, question=question, selected_option=option
-    )
+    L1ScreeningQuestionFactory(review=review)
+    CitationValidationFactory(citation=citation)
     return review, citation
 
 

@@ -9,6 +9,7 @@ from proj.form_util import StandardFormMixin
 from proj.text import tdt
 
 from my_app.models import (
+    AIValidation,
     CitationAIStatus,
     CitationDatasetColumn,
     CitationHumanStatus,
@@ -57,7 +58,7 @@ def StatusColumns(*, stage=None, attribute_prefix="", filters=False):
     column_class = ChoiceAttributeColumn
     if filters:
         column_class = CitationStatusColumn
-    return [
+    columns = [
         column_class(
             key=f"{level}_{kind}_status",
             header=header,
@@ -70,7 +71,7 @@ def StatusColumns(*, stage=None, attribute_prefix="", filters=False):
             ("ai", tdt(f"{level.upper()} AI status"), CitationAIStatus),
             (
                 "human",
-                tdt(f"{level.upper()} human status"),
+                tdt(f"{level.upper()} human validation"),
                 CitationHumanStatus,
             ),
             (
@@ -80,6 +81,19 @@ def StatusColumns(*, stage=None, attribute_prefix="", filters=False):
             ),
         )
     ]
+    if stage is None:
+        columns.extend(
+            column_class(
+                key=f"{level}_validation",
+                header=tdt(f"{level.upper()} AI decision validation"),
+                attribute=f"{attribute_prefix}{level}_validation",
+                sort_field=f"{level}_validation",
+                choices=AIValidation,
+                default_enabled=False,
+            )
+            for level in stages
+        )
+    return columns
 
 
 def AnnotateCitationStatuses(queryset, keys):
@@ -91,6 +105,8 @@ def AnnotateCitationStatuses(queryset, keys):
             "l2_ai_status",
             "l2_human_status",
             "l2_overall_status",
+            "l1_validation",
+            "l2_validation",
         }:
             queryset = getattr(queryset, f"add_{key}")()
     return queryset

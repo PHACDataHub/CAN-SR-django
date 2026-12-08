@@ -8,6 +8,7 @@ import htpy as h
 
 from my_app.models import (
     Citation,
+    CitationValidation,
     L1CriticalScreeningResult,
     L1HumanAnswer,
     L1ScreeningResult,
@@ -121,6 +122,18 @@ class CitationTableDef(CitationDatasetTableDef):
                     (L2CriticalScreeningResult, "initial_result__citation_id"),
                 )
             ]
+            latest_updates.append(
+                Coalesce(
+                    Subquery(
+                        CitationValidation.objects.filter(
+                            citation_id=OuterRef("pk")
+                        )
+                        .order_by("-timestamp")
+                        .values("timestamp")[:1]
+                    ),
+                    epoch,
+                )
+            )
             queryset = queryset.annotate(
                 last_updated=NullIf(Greatest(*latest_updates), epoch)
             )

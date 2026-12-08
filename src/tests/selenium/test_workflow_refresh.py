@@ -6,23 +6,22 @@ from django.urls import reverse
 
 import pytest
 from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as ec
+from selenium.webdriver.support.ui import Select, WebDriverWait
 
 from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
-    L1HumanAnswerFactory,
-    L1ScreeningQuestionOptionFactory,
+    CitationValidationFactory,
     L1ScreeningResultFactory,
-    L2HumanAnswerFactory,
     L2ScreeningResultFactory,
     ParameterExtractionResultFactory,
     ParameterHumanAnswerFactory,
     ReviewFactory,
 )
 from my_app.models import ScreeningResultStatus
-from my_app.views.screening.human_answers import ValidateAIAnswerView
 from my_app.views.screening.l1.detail import L1CitationScreeningView
+from my_app.views.screening.validation import CitationValidationView
 
 
 def click_refresh(driver):
@@ -47,15 +46,12 @@ def test_detail_updates_preserve_pdf_and_open_form(
     citation = CitationFactory(dataset=CitationDatasetFactory(review=review))
     if stage == "l1":
         result = L1ScreeningResultFactory(citation=citation)
-        answer_factory = L1HumanAnswerFactory
         url = reverse("l1_citation_detail", args=[review.id, citation.id])
     elif stage == "l2":
         result = L2ScreeningResultFactory(citation=citation)
-        answer_factory = L2HumanAnswerFactory
         url = reverse("l2_citation_detail", args=[review.id, citation.id])
     else:
         result = ParameterExtractionResultFactory(citation=citation)
-        answer_factory = ParameterHumanAnswerFactory
         url = reverse(
             "parameter_extraction_citation_detail",
             args=[review.id, citation.id],
@@ -93,7 +89,12 @@ def test_detail_updates_preserve_pdf_and_open_form(
         result.status = ScreeningResultStatus.COMPLETED
         result.explanation = "Worker finished this result"
         result.save()
-        answer_factory(citation=citation, question=result.question)
+        if stage == "parameter_extraction":
+            ParameterHumanAnswerFactory(
+                citation=citation, question=result.question
+            )
+        else:
+            CitationValidationFactory(citation=citation, stage=stage)
         if not polling:
             # Trigger the refresh without Selenium scrolling the button into view.
             driver.execute_script(
@@ -277,19 +278,18 @@ def test_hidden_tab_skips_timer_but_manual_refresh_works(
 def test_actions_cancel_stale_refreshes_and_block_new_polls(
     live_server, driver, admin_user, force_login, monkeypatch, in_modal
 ):
-    result = L1ScreeningResultFactory(status=ScreeningResultStatus.COMPLETED)
-    result.selected_option = L1ScreeningQuestionOptionFactory(
-        question=result.question
-    )
-    result.save()
-    citation = result.citation
+    citation = CitationFactory()
+    if in_modal:
+        CitationValidationFactory(
+            citation=citation, decision="out", ai_decision=None
+        )
     force_login(admin_user)
     refresh_started = Event()
     release_refresh = Event()
     action_started = Event()
     release_action = Event()
     render_response = L1CitationScreeningView.render_to_response
-    validate = ValidateAIAnswerView.post
+    validate = CitationValidationView.post
 
     def delayed_refresh(view, *args, **kwargs):
         response = render_response(view, *args, **kwargs)
@@ -310,7 +310,7 @@ def test_actions_cancel_stale_refreshes_and_block_new_polls(
     monkeypatch.setattr(
         L1CitationScreeningView, "render_to_response", delayed_refresh
     )
-    monkeypatch.setattr(ValidateAIAnswerView, "post", delayed_action)
+    monkeypatch.setattr(CitationValidationView, "post", delayed_action)
     with override_settings(ENABLE_HTMX_POLLING=False):
         driver.get(
             live_server.url
@@ -329,48 +329,46 @@ def test_actions_cancel_stale_refreshes_and_block_new_polls(
             });
         """
         )
-        button_id = f"l1-validate-answer-{result.id}"
+        validation = (By.ID, "citation-validation")
+        action = (By.CSS_SELECTOR, '#citation-validation button[value="in"]')
         if in_modal:
-            driver.execute_script(
-                """
-                const action = document.getElementById(arguments[0]);
-                const form = document.createElement('form');
-                form.setAttribute('hx-post', action.getAttribute('hx-post'));
-                form.setAttribute('hx-target', action.getAttribute('hx-target'));
-                form.setAttribute('hx-swap', 'outerHTML');
-                form.innerHTML = '<button id="portable-modal-save" type="submit">Save</button>';
-                document.getElementById('modal-slot').append(form);
-                htmx.process(form);
-            """,
-                button_id,
+            driver.find_element(
+                By.CSS_SELECTOR, "#citation-validation button[hx-get]"
+            ).click()
+            modal = WebDriverWait(driver, 5).until(
+                ec.visibility_of_element_located(
+                    (
+                        By.CSS_SELECTOR,
+                        "#edit-citation-validation.modal-visible",
+                    )
+                )
             )
-            button_id = "portable-modal-save"
+            Select(modal.find_element(By.NAME, "decision")).select_by_value(
+                "in"
+            )
+            action = (
+                By.CSS_SELECTOR,
+                '#edit-citation-validation button[type="submit"]',
+            )
         try:
-            click_refresh(driver)
+            # A timer can start the refresh while the modal covers the button.
+            driver.execute_script("htmx.trigger('#refresh-button', 'click');")
             assert refresh_started.wait(5)
-            click_button(driver, button_id)
+            driver.find_element(*action).click()
             assert action_started.wait(5)
             # Dispatch even while the Refresh button is disabled, as a timer would.
             driver.execute_script("htmx.trigger('#refresh-button', 'click');")
             assert driver.execute_script("return window.refreshRequests") == 1
             release_action.set()
+            decision = "Human screening decision: Screen in"
             WebDriverWait(driver, 5).until(
-                lambda browser: browser.execute_script(
-                    "return document.getElementById(arguments[0])?.textContent.includes('Included');",
-                    f"l1-question-panel-{result.citation_id}-{result.question_id}",
-                )
+                ec.text_to_be_present_in_element(validation, decision)
             )
             release_refresh.set()
             driver.execute_async_script(
                 "window.setTimeout(arguments[0], 250);"
             )
-            assert (
-                "Included"
-                in driver.find_element(
-                    By.ID,
-                    f"l1-question-panel-{result.citation_id}-{result.question_id}",
-                ).text
-            )
+            assert decision in driver.find_element(*validation).text
         finally:
             release_refresh.set()
             release_action.set()

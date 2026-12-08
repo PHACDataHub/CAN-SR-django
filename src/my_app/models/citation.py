@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.db.models import Exists, F, OuterRef, Q, Value
 from django.db.models.functions import Coalesce
@@ -18,9 +19,7 @@ from .screening_criteria import (
     ScreeningActions,
 )
 from .screening_results import (
-    L1HumanAnswer,
     L1ScreeningResult,
-    L2HumanAnswer,
     L2ScreeningResult,
     ParameterExtractionResult,
     ScreeningResultStatus,
@@ -44,6 +43,21 @@ class CitationHumanStatus(models.TextChoices):
     In = ("in", tdt("In"))
     Out = ("out", tdt("Out"))
     Unanswered = ("unanswered", tdt("Unanswered"))
+
+
+class ValidationStage(models.TextChoices):
+    L1 = "l1", tdt("L1 screening")
+    L2 = "l2", tdt("L2 screening")
+
+
+class AIValidation(models.TextChoices):
+    Correct = "correct", tdt("Validated AI decision")
+    Incorrect = "incorrect", tdt("Invalidated AI decision")
+
+
+class ValidationDecision(models.TextChoices):
+    In = "in", tdt("Screen in")
+    Out = "out", tdt("Screen out")
 
 
 class CitationStatus(models.TextChoices):
@@ -114,85 +128,43 @@ class CitationQuerySet(models.QuerySet):
             screening=False,
         )
 
-    def _annotate_stage_overall_status(
-        self, question_model, answer_model, result_model, field_name
-    ):
-        active_questions = question_model.objects.filter(
-            review_id=OuterRef("dataset__review_id"),
-            deletion_time__isnull=True,
-            disable_screening=False,
+    def _validation_value(self, stage, field):
+        return models.Subquery(
+            CitationValidation.objects.filter(
+                citation_id=OuterRef("pk"),
+                stage=stage,
+                decision__isnull=False,
+            ).values(field)[:1]
         )
-        human_answers = answer_model.objects.filter(
-            citation_id=OuterRef(OuterRef("pk")),
-            question_id=OuterRef("pk"),
+
+    def _annotate_stage_overall_status(self, stage, result_model):
+        ai_field = f"{stage}_ai_status"
+        queryset = getattr(self, f"add_{ai_field}")()
+        active_results = result_model.objects.filter(
+            citation_id=OuterRef("pk"),
+            question__review_id=OuterRef("dataset__review_id"),
+            question__deletion_time__isnull=True,
+            question__disable_screening=False,
         )
-        valid_human_answers = human_answers.filter(
-            selected_option__deletion_time__isnull=True,
-            selected_option__question_id=F("question_id"),
+        ai_status = models.Case(
+            models.When(
+                **{ai_field: CitationAIStatus.AutoExcluded},
+                then=Value(CitationStatus.Out),
+            ),
+            models.When(
+                **{ai_field: CitationAIStatus.ConfidentlyIncluded},
+                then=Value(CitationStatus.In),
+            ),
+            models.When(
+                Exists(active_results), then=Value(CitationStatus.Ambiguous)
+            ),
+            default=Value(CitationStatus.Unanswered),
         )
-        ai_answers = result_model.objects.filter(
-            citation_id=OuterRef(OuterRef("pk")),
-            question_id=OuterRef("pk"),
-        )
-        threshold = Coalesce(
-            F("question__confidence"),
-            F("question__review__confidence"),
-            Value(DEFAULT_CONFIDENCE),
-        )
-        confident_ai_answers = ai_answers.filter(
-            status=ScreeningResultStatus.COMPLETED,
-            confidence__gte=threshold,
-            selected_option__deletion_time__isnull=True,
-            selected_option__question_id=F("question_id"),
-            critical_result__status=ScreeningResultStatus.COMPLETED,
-            critical_result__confidence__gte=threshold,
-            critical_result__selected_option__isnull=True,
-        )
-        human_in = Exists(
-            valid_human_answers.filter(
-                selected_option__screening_action=ScreeningActions.ScreenIn
-            )
-        )
-        human_out = Exists(
-            valid_human_answers.filter(
-                selected_option__screening_action=ScreeningActions.ScreenOut
-            )
-        )
-        ai_in = Exists(
-            confident_ai_answers.filter(
-                selected_option__screening_action=ScreeningActions.ScreenIn
-            )
-        )
-        ai_out = Exists(
-            confident_ai_answers.filter(
-                selected_option__screening_action=ScreeningActions.ScreenOut
-            )
-        )
-        excluded_questions = active_questions.filter(
-            human_out | (ai_out & ~human_in)
-        )
-        questions_without_inclusion = active_questions.filter(
-            ~(human_in | (ai_in & ~human_out))
-        )
-        answered_questions = active_questions.filter(
-            Exists(human_answers) | Exists(ai_answers)
-        )
-        return self.annotate(
+        return queryset.annotate(
             **{
-                field_name: models.Case(
-                    models.When(
-                        Exists(excluded_questions),
-                        then=Value(CitationStatus.Out),
-                    ),
-                    models.When(
-                        ~Exists(answered_questions),
-                        then=Value(CitationStatus.Unanswered),
-                    ),
-                    models.When(
-                        ~Exists(questions_without_inclusion),
-                        then=Value(CitationStatus.In),
-                    ),
-                    default=Value(CitationStatus.Ambiguous),
+                f"{stage}_overall_status": Coalesce(
+                    self._validation_value(stage, "decision"),
+                    ai_status,
                     output_field=models.CharField(),
                 )
             }
@@ -200,74 +172,43 @@ class CitationQuerySet(models.QuerySet):
 
     def add_l1_overall_status(self):
         return self._annotate_stage_overall_status(
-            L1ScreeningQuestion,
-            L1HumanAnswer,
-            L1ScreeningResult,
-            "l1_overall_status",
+            ValidationStage.L1, L1ScreeningResult
         )
 
     def add_l2_overall_status(self):
         return self._annotate_stage_overall_status(
-            L2ScreeningQuestion,
-            L2HumanAnswer,
-            L2ScreeningResult,
-            "l2_overall_status",
+            ValidationStage.L2, L2ScreeningResult
         )
 
-    def _annotate_stage_human_status(
-        self, question_model, answer_model, field_name
-    ):
-        active_questions = question_model.objects.filter(
-            review_id=OuterRef("dataset__review_id"),
-            deletion_time__isnull=True,
-            disable_screening=False,
-        )
-        valid_answers = answer_model.objects.filter(
-            citation_id=OuterRef(OuterRef("pk")),
-            question_id=OuterRef("pk"),
-            selected_option__deletion_time__isnull=True,
-            selected_option__question_id=F("question_id"),
-        )
-        excluded_questions = active_questions.filter(
-            Exists(
-                valid_answers.filter(
-                    selected_option__screening_action=ScreeningActions.ScreenOut
-                )
-            )
-        )
-        unanswered_questions = active_questions.filter(
-            ~Exists(
-                valid_answers.filter(
-                    selected_option__screening_action=ScreeningActions.ScreenIn
-                )
-            )
-        )
+    def _annotate_stage_human_status(self, stage):
         return self.annotate(
             **{
-                field_name: models.Case(
-                    models.When(
-                        Exists(excluded_questions),
-                        then=Value(CitationHumanStatus.Out),
-                    ),
-                    models.When(
-                        ~Exists(active_questions)
-                        | Exists(unanswered_questions),
-                        then=Value(CitationHumanStatus.Unanswered),
-                    ),
-                    default=Value(CitationHumanStatus.In),
+                f"{stage}_human_status": Coalesce(
+                    self._validation_value(stage, "decision"),
+                    Value(CitationHumanStatus.Unanswered),
                     output_field=models.CharField(),
                 )
             }
         )
 
     def add_l1_human_status(self):
-        return self._annotate_stage_human_status(
-            L1ScreeningQuestion, L1HumanAnswer, "l1_human_status"
-        )
+        return self._annotate_stage_human_status(ValidationStage.L1)
 
     def add_l2_human_status(self):
-        return self._annotate_stage_human_status(
-            L2ScreeningQuestion, L2HumanAnswer, "l2_human_status"
+        return self._annotate_stage_human_status(ValidationStage.L2)
+
+    def add_l1_validation(self):
+        return self.annotate(
+            l1_validation=self._validation_value(
+                ValidationStage.L1, "ai_decision"
+            )
+        )
+
+    def add_l2_validation(self):
+        return self.annotate(
+            l2_validation=self._validation_value(
+                ValidationStage.L2, "ai_decision"
+            )
         )
 
     def _annotate_stage_ai_status(
@@ -423,3 +364,56 @@ class Citation(models.Model):
         ]
 
         return "\n".join([f"{pair[0]}: {pair[1]}" for pair in included_data])
+
+
+@add_to_admin
+class CitationValidation(models.Model):
+    citation = fields.ForeignKey(
+        Citation,
+        on_delete=models.CASCADE,
+        related_name="validations",
+        verbose_name=tdt("Citation"),
+    )
+    user = fields.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        verbose_name=tdt("User"),
+    )
+    timestamp = models.DateTimeField(
+        auto_now=True, verbose_name=tdt("Last edited")
+    )
+    stage = models.CharField(
+        max_length=10,
+        choices=ValidationStage.choices,
+        verbose_name=tdt("Stage"),
+    )
+    ai_decision = models.CharField(
+        max_length=9,
+        choices=AIValidation.choices,
+        null=True,
+        blank=True,
+        verbose_name=tdt("AI decision"),
+    )
+    decision = models.CharField(
+        max_length=3,
+        choices=ValidationDecision.choices,
+        null=True,
+        blank=True,
+        verbose_name=tdt("Human screening decision"),
+    )
+
+    notes = models.TextField(blank=True, default="", verbose_name=tdt("Notes"))
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["citation", "stage"],
+                name="unique_citation_validation_stage",
+            )
+        ]
+
+    @property
+    def ai_screened_in(self):
+        return (self.decision == ValidationDecision.In) == (
+            self.ai_decision == AIValidation.Correct
+        )

@@ -6,6 +6,7 @@ from phac_aspc.rules import patch_rules
 from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
+    CitationValidationFactory,
     L1HumanAnswerFactory,
     L1ScreeningQuestionFactory,
     L1ScreeningQuestionOptionFactory,
@@ -56,16 +57,11 @@ def test_statistics_modal_shows_stage_metrics_for_active_questions(
         option_factory = L2ScreeningQuestionOptionFactory
         result_factory = L2ScreeningResultFactory
         answer_factory = L2HumanAnswerFactory
-        gate = L1ScreeningQuestionFactory(
+        L1ScreeningQuestionFactory(
             review=review, question_text="Other stage question"
         )
-        gate_in = L1ScreeningQuestionOptionFactory(
-            question=gate, screening_action=ScreeningActions.ScreenIn
-        )
         for citation in citations[:5]:
-            L1HumanAnswerFactory(
-                citation=citation, question=gate, selected_option=gate_in
-            )
+            CitationValidationFactory(citation=citation)
 
     question = question_factory(review=review, question_text="First question")
     empty = question_factory(
@@ -101,6 +97,14 @@ def test_statistics_modal_shows_stage_metrics_for_active_questions(
                 citation=citation, question=question, selected_option=human
             )
 
+    CitationValidationFactory(citation=citations[0], stage=stage)
+    CitationValidationFactory(
+        citation=citations[1],
+        stage=stage,
+        ai_decision="incorrect",
+        decision="out",
+    )
+
     with patch_rules(can_access_review=True):
         response = vanilla_client.get(
             statistics_url(stage, review),
@@ -128,13 +132,13 @@ def test_statistics_modal_shows_stage_metrics_for_active_questions(
     first = sections[0]
     expected_tn = 2
     expected_pairs = 5
-    expected_total_missing = 7
+    expected_total_missing = 4
     expected_accuracy = "60.0%"
     expected_npv = "66.7%"
     if stage == "l2":
         expected_tn = 1
         expected_pairs = 4
-        expected_total_missing = 6
+        expected_total_missing = 3
         expected_accuracy = "50.0%"
         expected_npv = "50.0%"
     cells = {
@@ -160,10 +164,10 @@ def test_statistics_modal_shows_stage_metrics_for_active_questions(
         "Negative predictive value": expected_npv,
     }
     overall = modal.select_one("section")
-    assert metric_details(overall)["Missing answer pairs"] == str(
-        expected_total_missing
-    )
-    assert metric_details(overall)["Paired answers"] == str(expected_pairs)
+    assert metric_details(overall)[
+        "Citations without an AI comparison"
+    ] == str(expected_total_missing)
+    assert metric_details(overall)["Citations compared with AI"] == "2"
     assert metric_details(sections[1])["Precision"] == "Not available"
 
 
@@ -179,7 +183,12 @@ def test_statistics_modal_empty_review_and_access_control(
     assert response.status_code == 200
     soup = soup_from_str(response.content)
     assert "No screening questions." in soup.get_text()
-    assert metric_details(soup.select_one("section"))["Paired answers"] == "0"
+    assert (
+        metric_details(soup.select_one("section"))[
+            "Citations compared with AI"
+        ]
+        == "0"
+    )
     assert (
         metric_details(soup.select_one("section"))[
             "Accuracy (exact agreement)"

@@ -9,7 +9,7 @@ from phac_aspc.rules import patch_rules
 
 from my_app.model_factories import (
     BulkWorkflowRequestFactory,
-    L1HumanAnswerFactory,
+    CitationValidationFactory,
     L1ScreeningQuestionFactory,
     L1ScreeningQuestionOptionFactory,
     L1ScreeningResultFactory,
@@ -17,9 +17,8 @@ from my_app.model_factories import (
 )
 from my_app.models import (
     BulkWorkflowRequest,
+    CitationValidation,
     L1CriticalScreeningResult,
-    L2HumanAnswer,
-    ScreeningActions,
 )
 from my_app.services.bulk_workflow import QueueBulkResultsService
 from tests.bulk_workflow_cases import bulk_context
@@ -147,18 +146,15 @@ def test_bulk_launch_selects_eligible_citations_by_position(
             L1ScreeningQuestionOptionFactory(question=extra_question)
     elif phase == 2:
         eligible = citations[1:]
-        include = L1ScreeningQuestionOptionFactory(
-            question=question, screening_action=ScreeningActions.ScreenIn
-        )
         for citation in eligible:
-            L1HumanAnswerFactory(
-                citation=citation, question=question, selected_option=include
-            )
+            CitationValidationFactory(citation=citation)
         url = reverse("phase2_bulk_workflow", args=[review.pk])
         options = {"should_download_pdf": "on"}
     else:
         eligible = citations[1:]
-        L2HumanAnswer.objects.filter(citation=citations[0]).delete()
+        CitationValidation.objects.filter(
+            citation=citations[0], stage="l2"
+        ).delete()
 
     expected_citations = eligible[expected_slice]
     with patch_rules(can_access_review=True):

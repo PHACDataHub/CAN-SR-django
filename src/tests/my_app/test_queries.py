@@ -4,6 +4,7 @@ from data_fetcher.middleware import GlobalRequest
 from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
+    CitationValidationFactory,
     DocumentFactory,
     FigureExtractionResultFactory,
     L1HumanAnswerFactory,
@@ -286,12 +287,7 @@ def test_l1_screening_progress_stats_counts_review_citations_by_human_review_sta
         question=question,
         status=ScreeningResultStatus.COMPLETED,
     )
-    L1HumanAnswerFactory(
-        citation=human_validated_row,
-        question=question,
-        selected_option=answer,
-        user=user,
-    )
+    CitationValidationFactory(citation=human_validated_row, user=user)
     deleted_question = L1ScreeningQuestionFactory(review=review)
     L1ScreeningResultFactory(
         citation=completed_row,
@@ -309,9 +305,9 @@ def test_l1_screening_progress_stats_counts_review_citations_by_human_review_sta
 
     assert stats.total_citations == 4
     assert stats.incomplete_citations == 1
-    assert stats.completed_not_human_reviewed_citations == 1
-    assert stats.human_reviewed_citations == 2
-    assert stats.human_reviewed_percent == 50
+    assert stats.completed_not_human_reviewed_citations == 2
+    assert stats.human_reviewed_citations == 1
+    assert stats.human_reviewed_percent == 25
 
 
 def test_parameter_extraction_progress_stats_counts_human_reviewed_citations():

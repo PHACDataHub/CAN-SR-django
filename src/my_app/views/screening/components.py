@@ -247,6 +247,44 @@ def CitationPagination(
     ]
 
 
+def CitationScreeningProgress(progress_stats, *, oob=False):
+    progress_title = (
+        f"{tdt('Total citations')}: {progress_stats.total_citations}; "
+        f"{tdt('Incomplete')}: {progress_stats.incomplete_citations}; "
+        f"{tdt('Complete, awaiting human review')}: "
+        f"{progress_stats.completed_not_human_reviewed_citations}; "
+        f"{tdt('Human reviewed')}: {progress_stats.human_reviewed_citations}"
+    )
+    return h.div(
+        ".col-md-8",
+        id="citation-screening-progress",
+        hx_swap_oob="outerHTML" if oob else None,
+    )[
+        h.div(".d-flex.justify-content-between.align-items-center.mb-2")[
+            h.span(".small.text-muted")[tdt("Human reviewed")],
+            h.span(".small.fw-semibold", title=progress_title)[
+                str(progress_stats.human_reviewed_citations),
+                " / ",
+                str(progress_stats.total_citations),
+            ],
+        ],
+        h.div(
+            ".progress",
+            role="progressbar",
+            aria_label=progress_title,
+            aria_valuenow=str(progress_stats.human_reviewed_percent),
+            aria_valuemin="0",
+            aria_valuemax="100",
+            title=progress_title,
+        )[
+            h.div(
+                ".progress-bar",
+                style=(f"width: {progress_stats.human_reviewed_percent}%"),
+            )[f"{progress_stats.human_reviewed_percent}%"],
+        ],
+    ]
+
+
 def CitationScreeningProgressNav(
     citation_row,
     review,
@@ -258,13 +296,6 @@ def CitationScreeningProgressNav(
 ):
     previous_id, next_id = get_adjacent_citation_ids(citation_row.id, stage)
     stage_citations = get_citations_for_stage(review.id, stage)
-    progress_title = (
-        f"{tdt('Total citations')}: {progress_stats.total_citations}; "
-        f"{tdt('Incomplete')}: {progress_stats.incomplete_citations}; "
-        f"{tdt('Complete, awaiting human review')}: "
-        f"{progress_stats.completed_not_human_reviewed_citations}; "
-        f"{tdt('Human reviewed')}: {progress_stats.human_reviewed_citations}"
-    )
     if stage_citations.filter(id=citation_row.id).exists():
         position = stage_citations.filter(
             Q(order__lt=citation_row.order)
@@ -302,34 +333,7 @@ def CitationScreeningProgressNav(
                     h.div(".small.text-muted")[position_label],
                 ]
             ],
-            h.div(".col-md-8")[
-                h.div(
-                    ".d-flex.justify-content-between.align-items-center.mb-2"
-                )[
-                    h.span(".small.text-muted")[tdt("Human reviewed")],
-                    h.span(".small.fw-semibold", title=progress_title)[
-                        str(progress_stats.human_reviewed_citations),
-                        " / ",
-                        str(progress_stats.total_citations),
-                    ],
-                ],
-                h.div(
-                    ".progress",
-                    role="progressbar",
-                    aria_label=progress_title,
-                    aria_valuenow=str(progress_stats.human_reviewed_percent),
-                    aria_valuemin="0",
-                    aria_valuemax="100",
-                    title=progress_title,
-                )[
-                    h.div(
-                        ".progress-bar",
-                        style=(
-                            f"width: {progress_stats.human_reviewed_percent}%"
-                        ),
-                    )[f"{progress_stats.human_reviewed_percent}%"],
-                ],
-            ],
+            CitationScreeningProgress(progress_stats),
         ]
     ]
 

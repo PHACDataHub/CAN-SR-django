@@ -1,7 +1,8 @@
-from django.db.models import Count
+from django.db.models import Count, Q
 
 import htpy as h
 
+from my_app.models.citation import CitationAIStatus, CitationHumanStatus
 from shortcuts import tdt
 
 L1_PROGRESS = (
@@ -79,6 +80,43 @@ def PhaseProgressSummary(citations, labels):
     ]
     return h.div(".phase-progress-summary.mb-3")[
         h.h3(".h6")[tdt("Citation phase progress")],
+        ProgressBreakdown(stages, total),
+    ]
+
+
+def FilteredScreeningProgress(citations, stage):
+    human_field = f"{stage}_human_status"
+    ai_field = f"{stage}_ai_status"
+    citations = getattr(citations, f"add_{human_field}")()
+    citations = getattr(citations, f"add_{ai_field}")()
+    unvalidated = Q(**{human_field: CitationHumanStatus.Unanswered})
+    ai_processed = ~Q(**{ai_field: CitationAIStatus.NotScreenedYet})
+    counts = citations.aggregate(
+        total=Count("pk"),
+        validated=Count("pk", filter=~unvalidated),
+        ai_processed=Count("pk", filter=unvalidated & ai_processed),
+    )
+    neither = counts["total"] - counts["validated"] - counts["ai_processed"]
+    stages = [
+        (tdt("Human-validated"), counts["validated"], "bg-success"),
+        (tdt("AI processed"), counts["ai_processed"], "bg-warning"),
+        (tdt("Neither"), neither, "bg-secondary"),
+    ]
+    heading_id = f"{stage}-filtered-screening-progress-heading"
+    return h.section(
+        ".mb-3",
+        id=f"{stage}-filtered-screening-progress",
+        aria_labelledby=heading_id,
+    )[
+        h.h2(".h6", id=heading_id)[
+            tdt("Screening progress for filtered citations")
+        ],
+        ProgressBreakdown(stages, counts["total"]),
+    ]
+
+
+def ProgressBreakdown(stages, total):
+    return h.fragment[
         h.div(".progress.mb-2", aria_hidden="true")[
             [
                 h.div(

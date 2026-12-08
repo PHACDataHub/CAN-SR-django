@@ -36,6 +36,7 @@ from my_app.views.screening.l2.components import L2ScreeningStatus
 from my_app.views.screening.progress import (
     L2_PROGRESS,
     CitationPhaseProgressText,
+    FilteredScreeningProgress,
     PhaseProgressSummary,
 )
 from my_app.views.screening.refresh import workflow_refresh_attrs
@@ -132,6 +133,9 @@ class L2ScreeningComponent:
                 citations_update=True,
             ),
         )[
+            FilteredScreeningProgress(
+                self.page_obj.paginator.object_list, "l2"
+            ),
             RecentBulkWorkflows(self.review, BulkWorkflowRequest.Phase.L2),
             h.div(".row.g-4", hx_sync="body:replace")[
                 h.div(".col-lg-5")[self.render_progress_panel()],

@@ -322,21 +322,23 @@ class QuestionPanel:
     def render_controls(self):
         if self.question.deletion_time is not None:
             return None
+        if self.parameter:
+            return self.render_parameter_controls()
+        label = tdt("Enter human answer")
+        if self.answer is not None:
+            label = tdt("Modify human answer")
+        return h.div(".mt-2")[self.modal_button(label, self.answer_url)]
+
+    def render_parameter_controls(self):
         label = tdt("Add answer")
         if self.answer is not None:
             label = tdt("Edit answer")
         validate = None
         if self.ai is not None and self.answer is None:
             args = [self.review.pk, self.result.pk]
-            if self.stage == "l1":
-                url = reverse("l1_citation_validate_correct", args=args)
-            elif self.stage == "l2":
-                url = reverse("l2_citation_validate_correct", args=args)
-            else:
-                url = reverse(
-                    "parameter_extraction_citation_validate_ai_answer",
-                    args=args,
-                )
+            url = reverse(
+                "parameter_extraction_citation_validate_ai_answer", args=args
+            )
             validate = h.button(
                 ".btn.btn-outline-success.btn-sm",
                 id=f"{self.stage}-validate-answer-{self.result.pk}",

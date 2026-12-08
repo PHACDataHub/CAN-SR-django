@@ -5,10 +5,7 @@ from django.urls import reverse
 
 import pytest
 
-from my_app.model_factories import (
-    L1HumanAnswerFactory,
-    L1ScreeningQuestionOptionFactory,
-)
+from my_app.model_factories import CitationValidationFactory
 from my_app.models import (
     BulkWorkflowRequest,
     L1CriticalScreeningResult,
@@ -180,13 +177,8 @@ def test_bulk_custom_range_screenshots(
     context_phase = 1 if phase == 2 else phase
     review, citations, question, _ = bulk_context(context_phase, count=3)
     if phase == 2:
-        include = L1ScreeningQuestionOptionFactory(
-            question=question, screening_action=ScreeningActions.ScreenIn
-        )
         for citation in citations:
-            L1HumanAnswerFactory(
-                citation=citation, question=question, selected_option=include
-            )
+            CitationValidationFactory(citation=citation)
 
     force_login(admin_user)
     url = live_server.url + launch_url(phase, review)
@@ -287,9 +279,7 @@ def test_screening_list_opens_and_refreshes_recent_workflow(
         citation = citations[0]
         citation.doi = "10.1234/example"
         citation.save(update_fields=["doi"])
-        L1HumanAnswerFactory(
-            citation=citation, question=question, selected_option=option
-        )
+        CitationValidationFactory(citation=citation)
         bulk = QueueBulkWorkflowService(
             review,
             requested_by=admin_user,

@@ -24,6 +24,7 @@ from my_app.views.screening.filters import (
 from my_app.views.screening.progress import (
     L1_PROGRESS,
     CitationPhaseProgressText,
+    FilteredScreeningProgress,
     PhaseProgressSummary,
 )
 from my_app.views.screening.refresh import (
@@ -176,6 +177,9 @@ class L1ScreeningComponent:
                 self.page_url(self.page_number, self.component_url),
             ),
         )[
+            FilteredScreeningProgress(
+                self.page_obj.paginator.object_list, "l1"
+            ),
             RecentBulkWorkflows(self.review, BulkWorkflowRequest.Phase.L1),
             h.div(".row.g-4", hx_sync="body:replace")[
                 h.div(".col-lg-5")[self.render_progress_panel()],

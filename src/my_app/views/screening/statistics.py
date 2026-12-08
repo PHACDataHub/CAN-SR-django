@@ -7,9 +7,14 @@ from proj.htpy.components import PercentFormatter
 from proj.htpy.modal_component import ModalComponent
 from proj.text import tdt
 
-from my_app.models import L1ScreeningQuestion, L2ScreeningQuestion
+from my_app.models import (
+    L1ScreeningQuestion,
+    L2ScreeningQuestion,
+    ValidationStage,
+)
 from my_app.queries import (
     ReviewStage,
+    get_citation_validation_metrics,
     get_citations_for_stage,
     get_screening_answer_metrics,
 )
@@ -63,11 +68,16 @@ def ScreeningMetricRate(value):
     return PercentFormatter(value, places=1)
 
 
-def ScreeningMetricDetails(metric):
+def ScreeningMetricDetails(metric, citation_level):
+    paired = tdt("Paired answers")
+    missing = tdt("Missing answer pairs")
+    if citation_level:
+        paired = tdt("Citations compared with AI")
+        missing = tdt("Citations without an AI comparison")
     counts = [
-        (tdt("Paired answers"), str(metric.observations)),
+        (paired, str(metric.observations)),
         (tdt("Exact agreements"), str(metric.exact_agreements)),
-        (tdt("Missing answer pairs"), str(metric.missing)),
+        (missing, str(metric.missing)),
     ]
     rates = [
         (tdt("Accuracy (exact agreement)"), metric.accuracy),
@@ -90,22 +100,24 @@ def ScreeningMetricDetails(metric):
     ]
 
 
-def ScreeningMetricSummary(metric):
+def ScreeningMetricSummary(metric, *, citation_level=False):
     return h.div(".row.g-3")[
         h.div(".col-lg-5")[ScreeningConfusionMatrix(metric)],
-        h.div(".col-lg-7")[ScreeningMetricDetails(metric)],
+        h.div(".col-lg-7")[ScreeningMetricDetails(metric, citation_level)],
     ]
 
 
-def ScreeningStatisticsModal(review, stage, question_model, title):
+def ScreeningStatisticsModal(
+    review, stage, validation_stage, question_model, title
+):
     questions = question_model.active_objects.filter(
         review=review, disable_screening=False
     ).order_by("id")
-    by_question, overall = get_screening_answer_metrics(
-        review.id,
-        stage,
-        citations=get_citations_for_stage(review.id, stage),
+    citations = get_citations_for_stage(review.id, stage)
+    by_question, _ = get_screening_answer_metrics(
+        review.id, stage, citations=citations
     )
+    overall = get_citation_validation_metrics(citations, validation_stage)
     question_sections = [
         h.section(".border-top.pt-3.mt-3", data_question_id=question.id)[
             h.h3(".h5")[question.question_text],
@@ -133,14 +145,13 @@ def ScreeningStatisticsModal(review, stage, question_model, title):
     )[
         h.p(".text-muted.small")[
             tdt(
-                "Statistics compare completed AI answers with human answers. "
-                "Review totals combine answer pairs across all enabled screening questions. "
-                "Missing pairs have no eligible AI answer or human answer."
+                "Review totals compare citation validations with the AI decisions recorded at validation time. "
+                "By-question statistics compare completed AI answers with human answers."
             )
         ],
         h.section[
             h.h2(".h4")[tdt("Review overall")],
-            ScreeningMetricSummary(overall),
+            ScreeningMetricSummary(overall, citation_level=True),
         ],
         h.h2(".h4.mt-4")[tdt("By question")],
         question_sections,
@@ -149,6 +160,7 @@ def ScreeningStatisticsModal(review, stage, question_model, title):
 
 class ScreeningStatisticsView(MustAccessReviewMixin, View):
     stage = None
+    validation_stage = None
     question_model = None
     title = None
 
@@ -156,7 +168,11 @@ class ScreeningStatisticsView(MustAccessReviewMixin, View):
         return HttpResponse(
             str(
                 ScreeningStatisticsModal(
-                    self.review, self.stage, self.question_model, self.title
+                    self.review,
+                    self.stage,
+                    self.validation_stage,
+                    self.question_model,
+                    self.title,
                 )
             )
         )
@@ -168,6 +184,7 @@ class ScreeningStatisticsView(MustAccessReviewMixin, View):
 )
 class L1ScreeningStatisticsView(ScreeningStatisticsView):
     stage = ReviewStage.L1_SCREENING
+    validation_stage = ValidationStage.L1
     question_model = L1ScreeningQuestion
     title = tdt("L1 screening statistics")
 
@@ -178,5 +195,6 @@ class L1ScreeningStatisticsView(ScreeningStatisticsView):
 )
 class L2ScreeningStatisticsView(ScreeningStatisticsView):
     stage = ReviewStage.L2_SCREENING
+    validation_stage = ValidationStage.L2
     question_model = L2ScreeningQuestion
     title = tdt("L2 screening statistics")

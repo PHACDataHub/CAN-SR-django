@@ -6,11 +6,10 @@ from phac_aspc.rules import patch_rules
 from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
-    L1HumanAnswerFactory,
+    CitationValidationFactory,
     L1ScreeningQuestionFactory,
     L1ScreeningQuestionOptionFactory,
     L1ScreeningResultFactory,
-    L2HumanAnswerFactory,
     L2ScreeningQuestionFactory,
     L2ScreeningQuestionOptionFactory,
     L2ScreeningResultFactory,
@@ -34,17 +33,17 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
     CitationFactory(dataset=dataset, title="Unanswered citation")
     CitationFactory()  # Another review must not affect the totals.
 
-    for question_factory, option_factory, answer_factory, result_factory in (
+    for validation_stage, question_factory, option_factory, result_factory in (
         (
+            "l1",
             L1ScreeningQuestionFactory,
             L1ScreeningQuestionOptionFactory,
-            L1HumanAnswerFactory,
             L1ScreeningResultFactory,
         ),
         (
+            "l2",
             L2ScreeningQuestionFactory,
             L2ScreeningQuestionOptionFactory,
-            L2HumanAnswerFactory,
             L2ScreeningResultFactory,
         ),
     ):
@@ -55,12 +54,7 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
         screen_in = option_factory(
             question=question, screening_action=ScreeningActions.ScreenIn
         )
-        screen_out = option_factory(
-            question=question, screening_action=ScreeningActions.ScreenOut
-        )
-        answer_factory(
-            citation=included, question=question, selected_option=screen_in
-        )
+        CitationValidationFactory(citation=included, stage=validation_stage)
         result_factory(
             citation=included,
             question=question,
@@ -68,11 +62,9 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
             status=ScreeningResultStatus.COMPLETED,
             confidence=0,
         )
-        option = screen_in
-        if question_factory == L2ScreeningQuestionFactory:
-            option = screen_out
-        answer_factory(
-            citation=excluded, question=question, selected_option=option
+        decision = "out" if validation_stage == "l2" else "in"
+        CitationValidationFactory(
+            citation=excluded, stage=validation_stage, decision=decision
         )
 
     if stage == "l1":
@@ -177,3 +169,80 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
         **human_counts,
         "Ambiguous": "0",
     }
+
+
+@pytest.mark.parametrize(
+    (
+        "stage",
+        "question_factory",
+        "result_factory",
+        "page_route",
+        "partial_route",
+    ),
+    [
+        (
+            "l1",
+            L1ScreeningQuestionFactory,
+            L1ScreeningResultFactory,
+            "l1_citations_list",
+            "l1_citations_list_partial",
+        ),
+        (
+            "l2",
+            L2ScreeningQuestionFactory,
+            L2ScreeningResultFactory,
+            "l2_citations_list",
+            "l2_citations_list_partial",
+        ),
+    ],
+)
+def test_filtered_screening_progress_spans_all_pages(
+    vanilla_client,
+    stage,
+    question_factory,
+    result_factory,
+    page_route,
+    partial_route,
+):
+    review = ReviewFactory(disable_filtering=True)
+    dataset = CitationDatasetFactory(review=review)
+    question = question_factory(review=review)
+    citations = CitationFactory.create_batch(
+        11, dataset=dataset, title="Match"
+    )
+    CitationFactory(dataset=dataset, title="Excluded by search")
+    CitationValidationFactory(citation=citations[0], stage=stage)
+    CitationValidationFactory(citation=citations[1], stage=stage)
+    for citation in (citations[1], citations[2]):
+        result_factory(
+            citation=citation,
+            question=question,
+            status=ScreeningResultStatus.COMPLETED,
+        )
+
+    with patch_rules(can_access_review=True):
+        responses = [
+            vanilla_client.get(reverse(route, args=[review.pk]), params)
+            for route, params in [
+                (page_route, {"search": "Match"}),
+                (partial_route, {"search": "Match", "page": 2}),
+                (page_route, {"search": "No results"}),
+            ]
+        ]
+
+    for response, expected in zip(
+        responses, [("2", "1", "8")] * 2 + [("0", "0", "0")]
+    ):
+        assert response.status_code == 200
+        soup = soup_from_str(response.content)
+        progress = soup.find(id=f"{stage}-filtered-screening-progress")
+        assert (
+            tuple(value.get_text() for value in progress.select("dd"))
+            == expected
+        )
+        expected_colors = []
+        if expected[0] != "0":
+            expected_colors = ["bg-success", "bg-warning", "bg-secondary"]
+        assert [
+            bar["class"][-1] for bar in progress.select(".progress-bar")
+        ] == expected_colors

@@ -14,18 +14,14 @@ from my_app.autocompletes import (
 from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
+    CitationValidationFactory,
     DocumentFactory,
-    L1HumanAnswerFactory,
     L1ScreeningQuestionFactory,
-    L1ScreeningQuestionOptionFactory,
     L1ScreeningResultFactory,
-    L2HumanAnswerFactory,
     L2ScreeningQuestionFactory,
-    L2ScreeningQuestionOptionFactory,
     L2ScreeningResultFactory,
     ReviewFactory,
 )
-from my_app.models import ScreeningActions
 from tests.utils_for_testing import soup_from_str
 
 pytestmark = pytest.mark.view
@@ -34,8 +30,6 @@ pytestmark = pytest.mark.view
 class ScreeningLayer(NamedTuple):
     stage: str
     question_factory: type
-    option_factory: type
-    answer_factory: type
     result_factory: type
 
 
@@ -44,15 +38,11 @@ class ScreeningLayer(NamedTuple):
         ScreeningLayer(
             "l1",
             L1ScreeningQuestionFactory,
-            L1ScreeningQuestionOptionFactory,
-            L1HumanAnswerFactory,
             L1ScreeningResultFactory,
         ),
         ScreeningLayer(
             "l2",
             L2ScreeningQuestionFactory,
-            L2ScreeningQuestionOptionFactory,
-            L2HumanAnswerFactory,
             L2ScreeningResultFactory,
         ),
     ],
@@ -85,16 +75,9 @@ def screening_rows(layer):
     excluded = CitationFactory(dataset=dataset, title="Excluded citation")
     undecided = CitationFactory(dataset=dataset, title="Undecided citation")
     not_started = CitationFactory(dataset=dataset, title="New citation")
-    for row, action in [
-        (included, ScreeningActions.ScreenIn),
-        (excluded, ScreeningActions.ScreenOut),
-    ]:
-        layer.answer_factory(
-            citation=row,
-            question=question,
-            selected_option=layer.option_factory(
-                question=question, screening_action=action
-            ),
+    for row, decision in [(included, "in"), (excluded, "out")]:
+        CitationValidationFactory(
+            citation=row, stage=layer.stage, decision=decision
         )
     layer.result_factory(citation=undecided, question=question)
     return review, [included, excluded, undecided, not_started]
