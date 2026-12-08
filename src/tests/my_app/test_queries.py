@@ -497,16 +497,14 @@ def test_parameter_agreements_only_pair_completed_results_in_same_review():
 
 
 def test_parameter_agreement_metrics_count_each_human_ai_pair():
-    review, result, _ = _create_parameter_human_ai_pair(
+    review, _, _ = _create_parameter_human_ai_pair(
         ai_value="10 mg",
         human_value="10mg",
     )
-
-    ParameterHumanAnswerFactory(
-        citation=result.citation,
-        question=result.question,
-        found=True,
-        value="10 mg",
+    _create_parameter_human_ai_pair(
+        review=review,
+        ai_value="5 mg",
+        human_value="5 mg",
     )
     _create_parameter_human_ai_pair(
         review=review,

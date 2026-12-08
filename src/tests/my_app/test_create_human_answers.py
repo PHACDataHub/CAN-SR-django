@@ -53,8 +53,11 @@ def test_create_edit_clear_and_preserve_named_users(mapping, stage):
         data={"Answer": " nOt\tApplicable\n"},
         document=None,
     )
+    named_citation = CitationFactory(
+        dataset=column.dataset, data={"Answer": "Not applicable"}
+    )
     named = factory(
-        citation=citation,
+        citation=named_citation,
         question=question,
         selected_option=option,
         notes="Keep me",
@@ -66,23 +69,18 @@ def test_create_edit_clear_and_preserve_named_users(mapping, stage):
     other = option_factory(question=question, option_text="Yes")
     citation.data = {"Answer": "YES"}
     citation.save()
-    duplicate = factory(
-        citation=citation, question=question, selected_option=option, user=None
-    )
+    named_citation.data = {"Answer": "YES"}
+    named_citation.save()
     create_human_answers(review, [(question, column)])
     answer.refresh_from_db()
-    duplicate.refresh_from_db()
-    assert (
-        answer.selected_option_id == duplicate.selected_option_id == other.pk
-    )
+    assert answer.selected_option_id == other.pk
+    assert model.objects.count() == 2
     citation.data = {"Answer": " \n\t"}
     citation.save()
     create_human_answers(review, [(question, column)])
     answer.refresh_from_db()
-    duplicate.refresh_from_db()
     named.refresh_from_db()
     assert answer.selected_option_id is None
-    assert duplicate.selected_option_id is None
     assert named.selected_option_id == option.pk
     assert named.notes == "Keep me"
 

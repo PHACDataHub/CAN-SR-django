@@ -113,27 +113,30 @@ def create_human_answers(review, mappings):
             errors.extend(error.messages)
     if errors:
         raise ValidationError(errors)
+    citation_ids = [citation.pk for citation in citations]
     for model, question_selections in plans.items():
-        write_answers(model, question_selections, review)
+        write_answers(model, question_selections, citation_ids)
 
 
-def write_answers(model, question_selections, review):
+def write_answers(model, question_selections, citation_ids):
     existing = list(
-        model.objects.filter(
-            user__isnull=True,
+        model.objects.select_for_update()
+        .filter(
             question_id__in=question_selections,
-            citation__dataset__review=review,
+            citation_id__in=citation_ids,
         )
+        .order_by("pk")
     )
     keys = {(answer.question_id, answer.citation_id) for answer in existing}
     now = timezone.now()
-    for answer in existing:
+    imported = [answer for answer in existing if answer.user_id is None]
+    for answer in imported:
         answer.selected_option_id = question_selections[answer.question_id][
             answer.citation_id
         ]
         answer.updated_at = now
     model.objects.bulk_update(
-        existing, ["selected_option", "updated_at"], batch_size=500
+        imported, ["selected_option", "updated_at"], batch_size=500
     )
     model.objects.bulk_create(
         [
@@ -148,4 +151,5 @@ def write_answers(model, question_selections, review):
             if option_id is not None and (question_id, citation_id) not in keys
         ],
         batch_size=500,
+        ignore_conflicts=True,
     )

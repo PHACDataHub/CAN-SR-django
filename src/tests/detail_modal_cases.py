@@ -9,7 +9,6 @@ ANSWER_CASES = (
     "human-only",
     "agreement",
     "disagreement",
-    "multiple-humans",
     "pending",
     "error",
     "critical-disagreement",
@@ -130,7 +129,7 @@ def create_answer_case(stage, case):
                     else ""
                 ),
             )
-    if case in {"human-only", "agreement", "disagreement", "multiple-humans"}:
+    if case in {"human-only", "agreement", "disagreement"}:
         human_factory = getattr(factories, f"{prefix}HumanAnswerFactory")
         human_factory(
             citation=citation,
@@ -141,18 +140,6 @@ def create_answer_case(stage, case):
             selected_option=exclude if case == "disagreement" else include,
             notes="Population verified against the eligibility criteria.",
         )
-        if case == "multiple-humans":
-            human_factory(
-                citation=citation,
-                question=question,
-                user=factories.UserFactory(
-                    username="reviewer-blair",
-                    first_name="Blair",
-                    last_name="Chen",
-                ),
-                selected_option=exclude,
-                notes="Second review: population needs further assessment.",
-            )
     return SimpleNamespace(
         review=review, citation=citation, question=question, result=result
     )
@@ -190,7 +177,7 @@ def panel_case(stage, case):
             confidence=0.94,
             explanation="The methods describe the setting.",
         )
-    if case in {"human-only", "agreement", "disagreement", "multiple-humans"}:
+    if case in {"human-only", "agreement", "disagreement"}:
         factories.ParameterHumanAnswerFactory(
             citation=citation,
             question=question,
@@ -198,13 +185,6 @@ def panel_case(stage, case):
             value="Schools" if case == "disagreement" else "Community clinics",
             notes="Human extraction notes.",
         )
-        if case == "multiple-humans":
-            factories.ParameterHumanAnswerFactory(
-                citation=citation,
-                question=question,
-                found=True,
-                value="Schools",
-            )
     return SimpleNamespace(
         review=review, citation=citation, question=question, result=result
     )

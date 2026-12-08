@@ -189,51 +189,24 @@ def get_screening_answer_metrics(
         "selected_option__deletion_time__isnull": True,
         "selected_option__question_id": F("question_id"),
     }
-    ai_answers = {
-        (question_id, citation_id): (option_id, screening_action)
-        for question_id, citation_id, option_id, screening_action in (
-            result_model.objects.filter(
-                **answer_filters,
-                status=ScreeningResultStatus.COMPLETED,
-            ).values_list(
-                "question_id",
-                "citation_id",
-                "selected_option_id",
-                "selected_option__screening_action",
-            )
-        )
-    }
 
-    human_answers = {}
-    for (
-        question_id,
-        citation_id,
-        option_id,
-        screening_action,
-        updated_at,
-        answer_id,
-    ) in human_model.objects.filter(**answer_filters).values_list(
-        "question_id",
-        "citation_id",
-        "selected_option_id",
-        "selected_option__screening_action",
-        "updated_at",
-        "id",
-    ):
-        key = (question_id, citation_id)
-        # Use the most recently updated eligible human answer for now.
-        # Break timestamp ties by id; the selection policy may change later.
-        previous = human_answers.get(key)
-        if previous is None or (updated_at, answer_id) > (
-            previous[0],
-            previous[1],
-        ):
-            human_answers[key] = (
-                updated_at,
-                answer_id,
-                option_id,
-                screening_action,
+    def answers_by_pair(queryset):
+        return {
+            (question_id, citation_id): (option_id, screening_action)
+            for question_id, citation_id, option_id, screening_action in (
+                queryset.filter(**answer_filters).values_list(
+                    "question_id",
+                    "citation_id",
+                    "selected_option_id",
+                    "selected_option__screening_action",
+                )
             )
+        }
+
+    ai_answers = answers_by_pair(
+        result_model.objects.filter(status=ScreeningResultStatus.COMPLETED)
+    )
+    human_answers = answers_by_pair(human_model.objects.all())
 
     for question_id, metric in question_metrics.items():
         for citation_id in citation_ids:
@@ -245,8 +218,8 @@ def get_screening_answer_metrics(
                 overall_metric.add_missing()
                 continue
 
-            exact_agreement = ai_answer[0] == human_answer[2]
-            human_include = human_answer[3] == ScreeningActions.ScreenIn
+            exact_agreement = ai_answer[0] == human_answer[0]
+            human_include = human_answer[1] == ScreeningActions.ScreenIn
             ai_include = ai_answer[1] == ScreeningActions.ScreenIn
             metric.add_observation(exact_agreement, human_include, ai_include)
             overall_metric.add_observation(

@@ -1,7 +1,6 @@
 from typing import NamedTuple
 
 import pytest
-from freezegun import freeze_time
 
 from my_app.constants import DEFAULT_CONFIDENCE
 from my_app.model_factories import (
@@ -268,9 +267,7 @@ def test_missing_ai_selected_option_is_ambiguous(layer):
         (ScreeningActions.ScreenOut, CitationStatus.Out),
     ],
 )
-def test_latest_human_overrides_conflicting_ai(layer, human_action, expected):
-    # Superseded human answers and conflicting AI must not defeat the latest
-    # human.
+def test_human_overrides_conflicting_ai(layer, human_action, expected):
     citation = CitationFactory()
     question = layer.question_factory(review=citation.dataset.review)
     if human_action == ScreeningActions.ScreenIn:
@@ -278,25 +275,8 @@ def test_latest_human_overrides_conflicting_ai(layer, human_action, expected):
     else:
         opposite = ScreeningActions.ScreenIn
     make_ai(layer, citation, question, opposite)
-    with freeze_time("2026-01-01"):
-        make_human(layer, citation, question, opposite)
-    with freeze_time("2026-01-02"):
-        make_human(layer, citation, question, human_action)
+    make_human(layer, citation, question, human_action)
     assert get_status(layer, citation) == expected
-
-
-def test_human_update_and_id_determine_latest_answer(layer):
-    # Equal timestamps use ID; later edits override creation order
-    # consistently.
-    citation = CitationFactory()
-    question = layer.question_factory(review=citation.dataset.review)
-    with freeze_time("2026-01-01"):
-        first = make_human(layer, citation, question)
-        make_human(layer, citation, question, ScreeningActions.ScreenOut)
-    assert get_status(layer, citation) == CitationStatus.Out
-    with freeze_time("2026-01-02"):
-        first.save()
-    assert get_status(layer, citation) == CitationStatus.In
 
 
 @pytest.mark.parametrize(
@@ -306,19 +286,12 @@ def test_human_update_and_id_determine_latest_answer(layer):
         (ScreeningActions.ScreenOut, CitationStatus.Out),
     ],
 )
-def test_invalid_latest_human_allows_valid_ai_fallback(
-    layer, action, expected
-):
-    # An invalid human option supplies neither an override nor an older
-    # decision.
+def test_invalid_human_allows_valid_ai_fallback(layer, action, expected):
     citation = CitationFactory()
     question = layer.question_factory(review=citation.dataset.review)
     make_ai(layer, citation, question, action)
-    with freeze_time("2026-01-01"):
-        make_human(layer, citation, question, ScreeningActions.ScreenOut)
-    with freeze_time("2026-01-02"):
-        latest = make_human(layer, citation, question)
-    latest.selected_option.soft_delete()
+    answer = make_human(layer, citation, question)
+    answer.selected_option.soft_delete()
     assert get_status(layer, citation) == expected
 
 
@@ -344,16 +317,11 @@ def test_inclusion_requires_every_question_but_exclusion_is_immediate(
     assert get_status(layer, citation) == CitationStatus.Out
 
 
-def test_invalid_latest_human_does_not_revive_older_answer(layer):
-    # An invalid latest choice must leave ambiguity when no valid AI can fill
-    # the gap.
+def test_invalid_human_without_ai_is_ambiguous(layer):
     citation = CitationFactory()
     question = layer.question_factory(review=citation.dataset.review)
-    with freeze_time("2026-01-01"):
-        make_human(layer, citation, question, ScreeningActions.ScreenOut)
-    with freeze_time("2026-01-02"):
-        latest = make_human(layer, citation, question)
-    latest.selected_option.soft_delete()
+    answer = make_human(layer, citation, question)
+    answer.selected_option.soft_delete()
     assert get_status(layer, citation) == CitationStatus.Ambiguous
 
 

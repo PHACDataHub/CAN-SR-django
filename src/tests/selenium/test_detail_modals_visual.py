@@ -107,8 +107,6 @@ def test_answer_detail_modal_visual(
         < parent.find_element(By.CSS_SELECTOR, ".modal-dialog").rect["width"]
     )
     assert data.question.question_text in modal.text
-    if case == "multiple-humans":
-        assert "Alex Smith" in modal.text and "Blair Chen" in modal.text
     capture_modal(
         driver, save_screenshot, f"{stage}-answer-modal-{case}", modal
     )
@@ -137,7 +135,7 @@ def test_answer_detail_modal_visual(
 def test_citation_detail_modal_visual(
     live_server, driver, admin_user, force_login, save_screenshot, stage
 ):
-    data = create_answer_case("l1", "multiple-humans")
+    data = create_answer_case("l1", "disagreement")
     question = L2ScreeningQuestionFactory(
         review=data.review,
         question_text="Does the full text meet the eligibility criteria?",
@@ -260,7 +258,7 @@ def test_answer_to_citation_nested_modal_visual(
 def test_citation_page_compact_answers_visual(
     live_server, driver, admin_user, force_login, save_screenshot, stage
 ):
-    data = create_answer_case(stage, "multiple-humans")
+    data = create_answer_case(stage, "disagreement")
     force_login(admin_user)
     driver.set_window_size(1280, 800)
     driver.get(
@@ -300,7 +298,7 @@ def test_citation_page_compact_answers_visual(
         )
     )
     assert "modal-xl" in modal.get_attribute("class")
-    assert "Alex Smith" in modal.text and "Blair Chen" in modal.text
+    assert "Alex Smith" in modal.text
     capture_modal(
         driver, save_screenshot, f"{stage}-citation-page-answer-modal", modal
     )

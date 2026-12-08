@@ -210,9 +210,9 @@ class L1CitationScreeningPage(BasePageTemplate):
         ]
 
     def render_results_panel(self):
-        return QuestionPanels(
-            self.citation_row, self.review, self.request.user, "l1"
-        ).render(tdt("L1 screening results"))
+        return QuestionPanels(self.citation_row, self.review, "l1").render(
+            tdt("L1 screening results")
+        )
 
 
 @route(

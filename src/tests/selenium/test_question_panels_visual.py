@@ -178,7 +178,7 @@ def test_enter_human_answer_before_ai(
         By.CSS_SELECTOR, 'button[hx-get*="/human-answer/"]'
     )
     scroll_into_view(driver, edit_button)
-    assert "Edit your answer" in edit_button.text
+    assert "Edit answer" in edit_button.text
     result_model = {
         "l1": L1ScreeningResult,
         "l2": L2ScreeningResult,

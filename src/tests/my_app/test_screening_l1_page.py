@@ -276,7 +276,7 @@ def test_screen_l1_row_details_view_renders_modal_content(vanilla_client):
     assert "Re-screen" in body
     assert "AI answer" in body
     assert "Validate" in body
-    assert "Add your answer" in body
+    assert "Add answer" in body
 
 
 def test_screen_l1_row_details_view_renders_screening_process_button(
@@ -363,7 +363,7 @@ def test_l1_validation_creates_human_answer_matching_ai_answer(
     assert human_answer.selected_option == selected_option
     assert human_answer.notes is None
     assert "Included" in body
-    assert "Edit your answer" in body
+    assert "Edit answer" in body
     assert f'id="l1-validate-answer-{result.id}"' not in body
 
     with patch_rules(can_access_review=True):
@@ -395,7 +395,7 @@ def test_l1_human_answer_modal_saves_question_option_and_notes(
 
     body = response.content.decode()
     assert response.status_code == 200
-    assert "Your screening answer" in body
+    assert "Screening answer" in body
     assert answer.option_text in body
     assert deleted_answer.option_text not in body
     assert other_answer.option_text not in body
@@ -418,7 +418,7 @@ def test_l1_human_answer_modal_saves_question_option_and_notes(
     assert human_answer.selected_option == answer
     assert human_answer.notes == "Human review notes."
     assert response["HX-Reswap"] == "morph:outerHTML"
-    assert "Edit your answer" in body
+    assert "Edit answer" in body
     assert "Edit" in body
 
 
@@ -452,5 +452,5 @@ def test_l1_answer_section_renders_other_reviewers_and_refuted_status(
     assert response.status_code == 200
     assert "Controversial" in body
     assert other_option.option_text in body
-    assert "Add your answer" in body
+    assert "Edit answer" in body
     assert "Validate" not in body

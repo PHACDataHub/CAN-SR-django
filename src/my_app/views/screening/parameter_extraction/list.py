@@ -342,9 +342,9 @@ class ParameterExtractionPdfPage(BasePageTemplate):
         )[tdt("Re-extract")]
 
     def render_results_panel(self, citation_row):
-        return QuestionPanels(
-            citation_row, self.review, self.request.user, "parameters"
-        ).render(tdt("Parameter extraction results"))
+        return QuestionPanels(citation_row, self.review, "parameters").render(
+            tdt("Parameter extraction results")
+        )
 
 
 class ParameterExtractionBaseView(DocumentCitationListView):

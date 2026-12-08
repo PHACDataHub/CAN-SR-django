@@ -542,7 +542,7 @@ def test_l2_validation_creates_human_answer_matching_ai_answer(
     assert human_answer.selected_option == selected_option
     assert human_answer.notes is None
     assert "Included" in body
-    assert "Edit your answer" in body
+    assert "Edit answer" in body
     assert f'id="l2-validate-answer-{result.id}"' not in body
 
 
@@ -588,6 +588,7 @@ def test_l2_human_answer_modal_saves_question_option_and_notes(
         citation=row,
         question=question,
         selected_option=answer,
+        notes="Other reviewer notes.",
     )
     url = reverse("l2_citation_human_answer", args=[review.id, result.id])
 
@@ -596,12 +597,12 @@ def test_l2_human_answer_modal_saves_question_option_and_notes(
 
     body = response.content.decode()
     assert response.status_code == 200
-    assert "Your screening answer" in body
+    assert "Screening answer" in body
     assert answer.option_text in body
     assert deleted_answer.option_text not in body
     assert other_answer.option_text not in body
     assert "selected_option" in body
-    assert "notes" in body
+    assert "Other reviewer notes." in body
 
     with patch_rules(can_access_review=True):
         response = vanilla_client.post(
@@ -612,7 +613,7 @@ def test_l2_human_answer_modal_saves_question_option_and_notes(
             },
         )
 
-    human_answer = L2HumanAnswer.objects.get(user=vanilla_user)
+    human_answer = L2HumanAnswer.objects.get(pk=other_reviewer_answer.pk)
     body = response.content.decode()
     assert response.status_code == 200
     assert human_answer.user == vanilla_user
@@ -626,7 +627,7 @@ def test_l2_human_answer_modal_saves_question_option_and_notes(
     assert "Answer saved." in body
     assert answer.option_text in body
     assert "Human review notes." in body
-    assert "Edit your answer" in body
+    assert "Edit answer" in body
     assert "Human" in body
     assert "Edit" in body
 
@@ -643,7 +644,7 @@ def test_l2_human_answer_modal_saves_question_option_and_notes(
     assert response.status_code == 200
     assert human_answer.selected_option == edited_answer
     assert human_answer.notes == "Updated notes."
-    assert L2HumanAnswer.objects.count() == 2
+    assert L2HumanAnswer.objects.count() == 1
 
 
 def test_l2_human_review_views_require_access_and_matching_review(
