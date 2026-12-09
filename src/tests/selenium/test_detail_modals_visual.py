@@ -285,6 +285,7 @@ def test_citation_page_compact_answers_visual(
     assert save_screenshot(
         driver, snapshot_name=f"{stage}-citation-page-compact-answers"
     ).is_file()
+    control.find_element(By.CSS_SELECTOR, "summary").click()
     button = buttons[-1]
     driver.execute_script(
         "arguments[0].scrollIntoView({block: 'center', behavior: 'instant'});",

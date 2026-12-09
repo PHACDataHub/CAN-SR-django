@@ -127,6 +127,10 @@ def test_citation_answer_modal_feedback(
             args=[review_id, citation.pk],
         )
     )
+    driver.find_element(
+        By.CSS_SELECTOR,
+        f"#parameters-question-panel-{citation.pk}-{question.pk} > details > summary",
+    ).click()
     modal = open_form(
         driver,
         reverse(

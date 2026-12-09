@@ -150,7 +150,8 @@ def test_detail_groups_evidence_and_parses_xml_once_per_request(
     assert response.status_code == 200
     soup = soup_from_str(response.content.decode())
     chips = soup.select('.evidence-chip[data-evidence-type="sentence"]')
-    assert [chip.text for chip in chips] == [
+    assert [chip.text for chip in chips] == ["#0–#2", "#3", "#0–#2", "#3"]
+    assert [chip["aria-label"] for chip in chips] == [
         "Sentences 0–2",
         "Sentence 3",
         "Sentences 0–2",

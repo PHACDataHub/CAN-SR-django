@@ -212,7 +212,7 @@ def test_parameter_extraction_row_details_view_renders_pdf_and_results(
     assert "citation_pdf.css" in body
     assert 'class="btn btn-xs btn-outline-primary evidence-chip"' in body
     assert (
-        'data-evidence-type="sentence" data-evidence-index="1">Sentence 1</button>'
+        'data-evidence-type="sentence" data-evidence-index="1" aria-label="Sentence 1">#1</button>'
         in body
     )
     assert (
@@ -381,7 +381,7 @@ def test_parameter_extraction_human_answer_modal_saves_and_edits_values(
     assert human_answer.notes == "Checked the full text."
     assert "Edit answer" in post_body
     assert "Human" in post_body
-    assert "Controversial" in post_body
+    assert "Completed" in post_body
     assert "Not found" in post_body
 
     with patch_rules(can_access_review=True):

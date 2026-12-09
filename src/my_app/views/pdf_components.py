@@ -310,7 +310,7 @@ def DocumentWorkflowCitationPanel(
         "citation_detail_modal", args=[citation_row.pk]
     )
 
-    return h.section(".border.rounded.p-3.bg-body-tertiary")[
+    return h.section[
         h.div(".d-flex.justify-content-between.align-items-center.mb-3")[
             h.h2(".h5.mb-0")[tdt("Citation")],
             h.button(
@@ -580,7 +580,8 @@ def SentenceEvidenceChip(indices):
             type="button",
             data_evidence_type="sentence",
             data_evidence_index=str(indices[0]),
-        )[tdt("Sentence"), " ", str(indices[0])]
+            aria_label=f'{tdt("Sentence")} {indices[0]}',
+        )[f"#{indices[0]}"]
 
     return h.button(
         ".btn.btn-xs.btn-outline-primary.evidence-chip",
@@ -588,4 +589,5 @@ def SentenceEvidenceChip(indices):
         data_evidence_type="sentence",
         data_evidence_index=str(indices[0]),
         data_evidence_indices=",".join(str(index) for index in indices),
-    )[tdt("Sentences"), " ", f"{indices[0]}–{indices[-1]}"]
+        aria_label=f'{tdt("Sentences")} {indices[0]}–{indices[-1]}',
+    )[f"#{indices[0]}–#{indices[-1]}"]

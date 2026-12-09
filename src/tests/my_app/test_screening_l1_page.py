@@ -358,7 +358,7 @@ def test_l1_validation_creates_human_answer_matching_ai_answer(
     assert human_answer.question == question
     assert human_answer.selected_option == selected_option
     assert human_answer.notes is None
-    assert "Included" in body
+    assert "Completed · Screen in" in body
     assert "Modify human answer" in body
     assert f'id="l1-validate-answer-{result.id}"' not in body
 
@@ -417,7 +417,7 @@ def test_l1_human_answer_modal_saves_question_option_and_notes(
     assert "Modify human answer" in body
 
 
-def test_l1_answer_section_renders_other_reviewers_and_refuted_status(
+def test_l1_answer_section_renders_human_answer_over_different_ai_answer(
     vanilla_client, vanilla_user
 ):
     review = ReviewFactory()
@@ -445,7 +445,7 @@ def test_l1_answer_section_renders_other_reviewers_and_refuted_status(
 
     body = response.content.decode()
     assert response.status_code == 200
-    assert "Controversial" in body
+    assert "Completed · Screen in" in body
     assert other_option.option_text in body
     assert "Modify human answer" in body
     assert "Validate AI answer" not in body

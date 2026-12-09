@@ -80,6 +80,15 @@ class QuestionPanels:
             ).select_related("selected_option", "user")
         }
 
+    @cached_property
+    def citation_validated(self):
+        return (
+            self.stage != "parameters"
+            and self.citation.validations.filter(
+                stage=self.stage, decision__isnull=False
+            ).exists()
+        )
+
     def panel(self, question):
         return QuestionPanel(
             citation=self.citation,
@@ -88,18 +97,14 @@ class QuestionPanels:
             stage=self.stage,
             result=self.results.get(question.pk),
             answer=self.answers.get(question.pk),
+            citation_validated=self.citation_validated,
         )
 
     def render(self, title):
-        return h.section(".border.rounded.p-3")[
-            h.div(".row.align-items-center.mb-3")[
-                h.h2(".col.h5.mb-0")[title],
-                h.div(".col-auto.small.text-muted")[
-                    tdt("Questions"), ": ", str(len(self.questions))
-                ],
-            ],
+        return h.section[
+            h.h2(".h5.mb-2")[title],
             (
-                h.div(".vstack.gap-3")[
+                h.div(".vstack")[
                     [
                         self.panel(question).render()
                         for question in self.questions
@@ -119,6 +124,7 @@ class QuestionPanel:
     stage: str
     result: object = None
     answer: object = None
+    citation_validated: bool = False
 
     @property
     def panel_id(self):
@@ -186,23 +192,6 @@ class QuestionPanel:
             and self.critical.selected_option_id is not None
         )
 
-    def answer_key(self, answer):
-        if not self.parameter:
-            return answer.selected_option_id
-        if not answer.found:
-            return (False,)
-        if self.question.option_type == Parameter.OptionType.SELECT:
-            return (True, answer.selected_option_id)
-        return (True, "".join((answer.value or "").lower().split()))
-
-    @property
-    def controversial(self):
-        return (
-            self.human is not None
-            and self.ai is not None
-            and self.answer_key(self.human) != self.answer_key(self.ai)
-        )
-
     @property
     def has_errors(self):
         return (
@@ -216,61 +205,74 @@ class QuestionPanel:
             )
         )
 
-    @property
-    def confident_ai(self):
+    @cached_property
+    def confidence_threshold(self):
         threshold = getattr(self.question, "confidence", None)
         if threshold is None:
             threshold = self.review.confidence
         if threshold is None:
             threshold = DEFAULT_CONFIDENCE
-        if (
-            self.ai is None
-            or self.ai.confidence is None
-            or self.ai.confidence < threshold
-        ):
-            return False
-        if self.parameter:
-            return True
+        return threshold
+
+    def below_confidence(self, result):
         return (
-            self.critical is not None
-            and self.critical.status == ScreeningResultStatus.COMPLETED
-            and self.critical.selected_option_id is None
-            and self.critical.confidence is not None
-            and self.critical.confidence >= threshold
+            result.confidence is None
+            or result.confidence < self.confidence_threshold
         )
 
-    @property
-    def status(self):
+    @cached_property
+    def needs_human_review(self):
+        if self.human is not None or self.citation_validated:
+            return False
+        if self.has_errors:
+            return True
+        if self.ai is None:
+            return False
+        return (
+            self.below_confidence(self.ai)
+            or self.critical_disagrees
+            or (
+                self.critical is not None
+                and self.critical.status == ScreeningResultStatus.COMPLETED
+                and self.below_confidence(self.critical)
+            )
+        )
+
+    def render_status(self):
         if self.question.deletion_time is not None:
             return tdt("Deleted question")
-        if self.controversial:
-            return tdt("Controversial")
         if not self.parameter and self.question.disable_screening:
             return tdt("Screening disabled")
-        if self.human is not None or self.confident_ai:
-            if self.parameter:
-                return tdt("Completed")
-            if (
-                self.selected.selected_option.screening_action
-                == ScreeningActions.ScreenOut
+        if self.human is not None or self.citation_validated:
+            return tdt("Completed")
+        if self.needs_human_review:
+            return h.strong(".text-danger")[tdt("Needs human review")]
+        if self.ai is not None:
+            if self.parameter or (
+                self.critical is not None
+                and self.critical.status == ScreeningResultStatus.COMPLETED
             ):
-                return tdt("Excluded")
-            return tdt("Included")
-        if (
-            self.result is not None
-            and self.result.status == ScreeningResultStatus.COMPLETED
-        ):
-            return tdt("Needs human review")
-        if self.critical_disagrees:
-            return tdt("Needs human review")
-        if self.has_errors:
-            return tdt("Error")
+                return tdt("Completed")
+            return tdt("Pending")
         if (
             self.result is not None
             and self.result.status == ScreeningResultStatus.PENDING
         ):
             return tdt("Pending")
         return tdt("Unanswered")
+
+    @property
+    def screening_decision(self):
+        if self.parameter:
+            return None
+        if self.selected is None or self.question.disable_screening:
+            return tdt("N/A")
+        if (
+            self.selected.selected_option.screening_action
+            == ScreeningActions.ScreenOut
+        ):
+            return tdt("Screen out")
+        return tdt("Screen in")
 
     @property
     def answer_url(self):
@@ -435,25 +437,29 @@ class QuestionPanel:
         if self.human is not None and self.human.notes:
             items.append((tdt("Human notes"), self.human.notes))
         items += self.historical_answer_items()
-        items.append(
-            (
-                tdt("See more details"),
-                self.modal_button(tdt("Answer details"), self.detail_url),
-            )
+        auto_expand = self.needs_human_review and (
+            self.critical_disagrees or self.has_errors
         )
-        expansion_reasons = []
-        if self.controversial:
-            expansion_reasons.append("controversial")
-        if self.critical_disagrees:
-            expansion_reasons.append("critical-disagreement")
-        if self.has_errors:
-            expansion_reasons.append("error")
         return h.details(
-            open=bool(expansion_reasons),
-            data_auto_expand=" ".join(expansion_reasons),
+            open=auto_expand,
+            data_auto_expand="needs-human-review" if auto_expand else None,
         )[
-            h.summary[tdt("More information")],
+            h.summary(".small")[tdt("More info")],
+            h.div(".mt-2")[self.render_answer(), self.render_controls()],
             DefList.DL(items),
+            self.modal_button(tdt("Answer details"), self.detail_url),
+        ]
+
+    def render_summary(self, *, oob=False):
+        return h.p(
+            ".question-summary.mb-1",
+            id=f"{self.panel_id}-summary",
+            hx_swap_oob="outerHTML" if oob else None,
+        )[
+            h.strong[self.question.title],
+            " · ",
+            self.render_status(),
+            [" · ", self.screening_decision] if not self.parameter else None,
         ]
 
     def render(self):
@@ -463,14 +469,7 @@ class QuestionPanel:
             data_question_id=str(self.question.pk),
             data_stage=self.stage,
         )[
-            DefList.DL(
-                [
-                    (tdt("Question"), self.question.title),
-                    (tdt("Status"), self.status),
-                    (tdt("Answer"), self.render_answer()),
-                ]
-            ),
-            self.render_controls(),
+            self.render_summary(),
             self.render_more(),
         ]
 

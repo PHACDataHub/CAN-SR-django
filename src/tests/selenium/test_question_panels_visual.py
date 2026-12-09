@@ -60,29 +60,31 @@ def test_question_panel_visual(
     force_login(admin_user)
     panel = open_page(driver, live_server, data, stage)
     details = panel.find_element(By.CSS_SELECTOR, ":scope > details")
-    assert bool(details.get_attribute("open")) == (
-        case in {"disagreement", "error"}
-    )
+    assert bool(details.get_attribute("open")) == (case == "error")
     assert (
         len(
             panel.find_elements(By.CSS_SELECTOR, 'button[hx-get*="/details/"]')
         )
         == 1
     )
-    if case == "human-only":
-        assert panel.find_element(By.CSS_SELECTOR, ".badge").text == "Human"
     driver.execute_script(
         "arguments[0].scrollIntoView({block: 'start', behavior: 'instant'});",
         panel,
     )
     snapshot_element = panel
     if panel.rect["height"] > 720:
-        snapshot_element = panel.find_element(By.CSS_SELECTOR, ":scope > dl")
+        snapshot_element = panel.find_element(
+            By.CSS_SELECTOR, ".question-summary"
+        )
     assert save_screenshot(
         driver,
         snapshot_name=f"{stage}-question-panel-{case}",
         element=snapshot_element,
     ).is_file()
+    if case != "error":
+        summary = details.find_element(By.CSS_SELECTOR, "summary")
+        scroll_into_view(driver, summary)
+        summary.click()
     if case in {"disagreement", "error"}:
         driver.execute_script(
             "arguments[0].scrollIntoView({block: 'end', behavior: 'instant'});",
@@ -96,10 +98,8 @@ def test_question_panel_visual(
             snapshot_name=f"{stage}-question-panel-{case}-more",
             element=snapshot_element,
         ).is_file()
-    else:
-        summary = details.find_element(By.CSS_SELECTOR, "summary")
-        scroll_into_view(driver, summary)
-        summary.click()
+    if case == "human-only":
+        assert panel.find_element(By.CSS_SELECTOR, ".badge").text == "Human"
     button = panel.find_element(By.CSS_SELECTOR, 'button[hx-get*="/details/"]')
     scroll_into_view(driver, button)
     button.click()
@@ -144,6 +144,9 @@ def test_enter_human_answer_before_ai(
                 (By.ID, "citation-validation"), "Human disagrees"
             )
         )
+    summary = panel.find_element(By.CSS_SELECTOR, "details > summary")
+    scroll_into_view(driver, summary)
+    summary.click()
     button = panel.find_element(
         By.CSS_SELECTOR, 'button[hx-get*="/human-answer/"]'
     )
@@ -223,14 +226,9 @@ def test_enter_human_answer_before_ai(
     assert (
         result_model.objects.filter(citation=data.citation).exists() == with_ai
     )
-    assert (
-        bool(
-            panel.find_element(
-                By.CSS_SELECTOR, ":scope > details"
-            ).get_attribute("open")
-        )
-        == with_ai
-    )
+    assert panel.find_element(
+        By.CSS_SELECTOR, ":scope > details"
+    ).get_attribute("open")
     driver.execute_script(
         "arguments[0].scrollIntoView({block: 'center', behavior: 'instant'});",
         panel,
@@ -253,7 +251,7 @@ def test_citation_validation(
     baseline,
     decision,
 ):
-    data = panel_case(stage, "neither" if baseline == "manual" else "ai-only")
+    data = panel_case(stage, "error" if baseline == "manual" else "ai-only")
     if baseline == "ai-out":
         data.result.selected_option = data.question.options.get(
             screening_action=ScreeningActions.ScreenOut
@@ -261,10 +259,15 @@ def test_citation_validation(
         data.result.save(update_fields=["selected_option"])
     force_login(admin_user)
     panel = open_page(driver, live_server, data, stage)
-    assert "Enter human answer" in panel.text
+    assert panel.find_element(
+        By.CSS_SELECTOR, 'details button[hx-get*="/human-answer/"]'
+    )
     wait = WebDriverWait(
         driver, 10, ignored_exceptions=(StaleElementReferenceException,)
     )
+    summary = (By.ID, f"{panel.get_attribute('id')}-summary")
+    if baseline == "manual":
+        assert "Needs human review" in driver.find_element(*summary).text
     locator = (By.ID, "citation-validation")
     control = driver.find_element(*locator)
     expected = {
@@ -286,6 +289,7 @@ def test_citation_validation(
     ).click()
     human_line = f"Human screening decision: Screen {decision}"
     wait.until(ec.text_to_be_present_in_element(locator, human_line))
+    wait.until(ec.text_to_be_present_in_element(summary, "Completed"))
     decision_focus = "citation-validation-ai-decision"
     if baseline == "manual":
         decision_focus = "citation-validation-human-decision"
@@ -386,3 +390,7 @@ def test_citation_validation(
     )
     assert driver.switch_to.active_element.get_attribute("tabindex") == "-1"
     assert data.citation.validations.get(stage=stage).decision is None
+    if baseline == "manual":
+        wait.until(
+            ec.text_to_be_present_in_element(summary, "Needs human review")
+        )

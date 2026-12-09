@@ -5,6 +5,7 @@ from bs4 import BeautifulSoup
 from phac_aspc.rules import patch_rules
 
 from my_app import models
+from my_app.model_factories import CitationValidationFactory
 from tests.detail_modal_cases import panel_case
 
 STAGES = ("l1", "l2", "parameters")
@@ -61,15 +62,16 @@ def test_question_panel_summary_and_expansion(vanilla_client, stage, case):
     data = panel_case(stage, case)
     panel = get_panel(vanilla_client, stage, data)
     assert panel is not None
-    summary = panel.select_one(":scope > dl")
-    assert [label.get_text(strip=True) for label in summary.select("dt")] == [
-        "Question",
-        "Status",
-        "Answer",
-    ]
-    values = summary.select("dd")
+    assert "Questions:" not in panel.find_parent("section").get_text()
+    summary = panel.select_one(":scope > .question-summary")
+    assert summary.strong.get_text() == data.question.title
+    details = panel.select_one(":scope > details")
+    assert details.summary.get_text() == "More info"
+    assert details.has_attr("open") == (case == "error")
+    assert details.select_one(":scope > dl.custom-dl")
+    assert summary.select_one(".badge") is None
     if case in {"human-only", "agreement", "disagreement"}:
-        assert values[2].select_one(".badge").get_text() == "Human"
+        assert details.select_one(".badge").get_text() == "Human"
         answer = ANSWER_MODELS[stage].objects.get(
             citation=data.citation, question=data.question
         )
@@ -77,21 +79,32 @@ def test_question_panel_summary_and_expansion(vanilla_client, stage, case):
             expected = answer.value
         else:
             expected = answer.selected_option.option_text
-        assert expected in values[2].get_text()
+        assert expected in details.get_text()
+        assert expected not in summary.get_text()
     elif case == "ai-only":
-        assert values[2].select_one(".badge").get_text() == "AI"
+        assert details.select_one(".badge").get_text() == "AI"
     else:
-        assert "No answer yet" in values[2].get_text()
+        assert "No answer yet" in details.get_text()
     if case == "disagreement":
-        assert values[1].get_text() == "Controversial"
-    details = panel.select_one(":scope > details")
-    assert details.has_attr("open") == (case in {"disagreement", "error"})
-    assert details.select_one(":scope > dl.custom-dl")
+        assert "Completed" in summary.get_text()
+    review_status = summary.select_one("strong.text-danger")
+    if case == "error":
+        assert review_status.get_text() == "Needs human review"
+    else:
+        assert review_status is None
+    if stage != "parameters":
+        decision = {
+            "human-only": "Screen in",
+            "ai-only": "Screen in",
+            "agreement": "Screen in",
+            "disagreement": "Screen out",
+        }.get(case, "N/A")
+        assert summary.get_text().endswith(decision)
     form_url = reverse(
         FORM_ROUTES[stage],
         args=[data.review.pk, data.citation.pk, data.question.pk],
     )
-    assert panel.select_one(f'button[hx-get="{form_url}"]')
+    assert details.select_one(f'button[hx-get="{form_url}"]')
     detail_links = panel.select('button[hx-get*="/details/"]')
     assert len(detail_links) == 1
     assert details.select_one('button[hx-get*="/details/"]')
@@ -108,7 +121,38 @@ def test_question_panel_critical_review_expansion(vanilla_client, stage, case):
     assert panel.select_one(":scope > details").has_attr("open") == (
         case != "critical-pending"
     )
+    expected = (
+        "Pending" if case == "critical-pending" else "Needs human review"
+    )
+    assert expected in panel.select_one(".question-summary").get_text()
     assert "Critical agent review" in panel.get_text()
+
+
+@pytest.mark.parametrize("stage", ("l1", "l2"))
+def test_citation_validation_resolves_low_critical_confidence(
+    vanilla_client, stage
+):
+    data = panel_case(stage, "ai-only")
+    critical = data.result.critical_result
+    critical.confidence = 0.3
+    critical.save()
+    panel = get_panel(vanilla_client, stage, data)
+    assert (
+        "Needs human review"
+        in panel.select_one(".question-summary").get_text()
+    )
+    validation = CitationValidationFactory(
+        citation=data.citation, stage=stage, decision="in"
+    )
+    panel = get_panel(vanilla_client, stage, data)
+    assert "Completed" in panel.select_one(".question-summary").get_text()
+    validation.decision = None
+    validation.save()
+    panel = get_panel(vanilla_client, stage, data)
+    assert (
+        "Needs human review"
+        in panel.select_one(".question-summary").get_text()
+    )
 
 
 @pytest.mark.parametrize("stage", STAGES)
@@ -267,9 +311,8 @@ def test_human_answer_wins_over_pending_or_failed_ai(vanilla_client, stage):
         )
         panel = get_panel(vanilla_client, stage, data)
         assert panel.select_one(".badge").get_text() == "Human"
-        assert panel.select_one(":scope > details").has_attr("open") == (
-            status == "abandoned"
-        )
+        assert not panel.select_one(":scope > details").has_attr("open")
+        assert "Completed" in panel.select_one(".question-summary").get_text()
         assert not panel.select("button[hx-post]")
 
 
@@ -342,24 +385,20 @@ def test_parameter_answer_modal_access_and_human_only(vanilla_client):
 def test_ai_confidence_and_missing_selection(vanilla_client, stage):
     data = panel_case(stage, "ai-only")
     panel = get_panel(vanilla_client, stage, data)
-    status = panel.select_one(":scope > dl").select("dd")[1].get_text()
-    assert status == ("Completed" if stage == "parameters" else "Included")
+    assert "Completed" in panel.select_one(".question-summary").get_text()
     data.result.confidence = 0.3
     data.result.save()
     panel = get_panel(vanilla_client, stage, data)
     assert (
-        panel.select_one(":scope > dl").select("dd")[1].get_text()
-        == "Needs human review"
+        "Needs human review"
+        in panel.select_one(".question-summary").get_text()
     )
     if stage != "parameters":
         data.result.selected_option = None
         data.result.save()
         panel = get_panel(vanilla_client, stage, data)
         assert "No answer yet" in panel.get_text()
-        assert (
-            panel.select_one(":scope > dl").select("dd")[1].get_text()
-            == "Needs human review"
-        )
+        assert "Unanswered" in panel.select_one(".question-summary").get_text()
 
 
 @pytest.mark.parametrize("stage", STAGES)
@@ -412,7 +451,7 @@ def test_deleted_questions_with_answers_remain_read_only(
     data.question.soft_delete()
     panel = get_panel(vanilla_client, stage, data)
     assert panel is not None
-    summary = panel.select_one(":scope > dl")
+    summary = panel.select_one(".question-summary")
     assert data.question.title in summary.get_text()
     assert "Deleted question" in summary.get_text()
     assert summary.select_one(".badge") is None
@@ -451,9 +490,9 @@ def test_deleted_human_option_is_visible_but_does_not_override_valid_ai(
     historical_label = str(human.selected_option)
     human.selected_option.soft_delete()
     panel = get_panel(vanilla_client, stage, data)
-    summary = panel.select_one(":scope > dl")
-    assert summary.select_one(".badge").get_text() == "AI"
-    assert "Controversial" not in summary.get_text()
+    summary = panel.select_one(".question-summary")
+    assert panel.select_one("details .badge").get_text() == "AI"
+    assert "Needs human review" not in summary.get_text()
     assert historical_label not in summary.get_text()
     details = panel.select_one(":scope > details")
     assert historical_label in details.get_text()

@@ -264,11 +264,11 @@ def test_citation_pages_show_compact_answers_and_detail_links(
     assert "Population outside the review scope" not in text
     assert "Exclude" in text
     assert control.select_one(".badge").get_text() == "Human"
-    assert "Controversial" in text
+    summary = control.select_one(".question-summary").get_text()
     if disabled:
-        assert text.count("Screening disabled") == 1
+        assert "Screening disabled" in summary
     else:
-        assert text.count("Exclude") == 2
+        assert "Completed · Screen out" in summary
     url = reverse(
         f"{stage}_answer_detail_modal",
         args=[data.citation.pk, data.question.pk],

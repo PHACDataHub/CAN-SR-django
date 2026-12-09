@@ -181,7 +181,7 @@ class L1CitationScreeningPage(BasePageTemplate):
         status_fetcher = L1ScreeningStatusFetcher.get_instance()
         status = status_fetcher.get(self.citation_row.id)
 
-        return h.section(".border.rounded.p-3.bg-body-tertiary")[
+        return h.section[
             h.h2(".h5.mb-3")[tdt("Screening")],
             h.div(".vstack.gap-3")[
                 render_l1_screening_control(

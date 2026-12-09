@@ -13,6 +13,7 @@ from my_app.model_factories import (
     CitationDatasetFactory,
     CitationFactory,
     CitationValidationFactory,
+    DocumentFactory,
     L1ScreeningResultFactory,
     L2ScreeningResultFactory,
     ParameterExtractionResultFactory,
@@ -22,6 +23,7 @@ from my_app.model_factories import (
 from my_app.models import ScreeningResultStatus
 from my_app.views.screening.l1.detail import L1CitationScreeningView
 from my_app.views.screening.validation import CitationValidationView
+from tests.selenium.visual_comparison_utils import scroll_into_view
 
 
 def click_refresh(driver):
@@ -377,28 +379,33 @@ def test_actions_cancel_stale_refreshes_and_block_new_polls(
 def test_pdf_evidence_updates_without_replacing_canvas(
     live_server, driver, admin_user, force_login
 ):
-    result = L2ScreeningResultFactory()
+    result = L2ScreeningResultFactory(citation__document=DocumentFactory())
     citation = result.citation
     force_login(admin_user)
     with override_settings(ENABLE_HTMX_POLLING=False):
-        driver.get(
-            live_server.url
-            + reverse(
-                "l2_citation_detail",
-                args=[citation.dataset.review_id, citation.id],
-            )
+        # Load the viewer below with the stub so only one instance handles refreshes.
+        driver.execute_cdp_cmd("Network.enable", {})
+        driver.execute_cdp_cmd(
+            "Network.setBlockedURLs", {"urls": ["*/static/citation_pdf.js*"]}
         )
-        # Stub PDF.js rendering and metadata transport, exercising the real viewer code.
+        try:
+            driver.get(
+                live_server.url
+                + reverse(
+                    "l2_citation_detail",
+                    args=[citation.dataset.review_id, citation.id],
+                )
+            )
+        finally:
+            driver.execute_cdp_cmd("Network.setBlockedURLs", {"urls": []})
         driver.execute_script(
             """
-            const data = document.getElementById('l2-citation-data');
-            data.dataset.pdfUrl = '/test-document.pdf';
-            data.dataset.metadataUrl = '/test-metadata';
+            const {metadataUrl} = document.getElementById('l2-citation-data').dataset;
             window.metadataFetches = 0;
             window.updatedEvidence = false;
             const originalFetch = window.fetch;
             window.fetch = async (url, ...args) => {
-                if (url !== '/test-metadata') return originalFetch(url, ...args);
+                if (url !== metadataUrl) return originalFetch(url, ...args);
                 window.metadataFetches += 1;
                 return new Response(JSON.stringify({
                     pages: [{width: 100, height: 100}],
@@ -460,9 +467,12 @@ def test_pdf_evidence_updates_without_replacing_canvas(
             ).is_enabled()
         )
         assert driver.execute_script("return window.metadataFetches") == 2
-        driver.execute_script(
-            "document.querySelector('.evidence-chip').click();"
-        )
+        driver.find_element(By.CSS_SELECTOR, ".question-panel summary").click()
+        chip = driver.find_element(By.CSS_SELECTOR, ".evidence-chip")
+        assert chip.text == "#0"
+        assert chip.accessible_name == "Sentence 0"
+        scroll_into_view(driver, chip)
+        chip.click()
         assert driver.execute_script(
             "return document.activeElement.matches('.citation-pdf-highlight');"
         )
