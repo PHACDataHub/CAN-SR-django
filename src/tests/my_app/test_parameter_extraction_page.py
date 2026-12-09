@@ -36,6 +36,48 @@ from tests.utils_for_testing import soup_from_str
 pytestmark = [pytest.mark.view]
 
 
+@pytest.mark.parametrize(
+    "route",
+    [
+        "parameter_extraction_citations_list",
+        "parameter_extraction_citations_list_partial",
+    ],
+)
+def test_parameter_extraction_filters_by_result_coverage(
+    vanilla_client, route
+):
+    dataset = CitationDatasetFactory()
+    processed, partial, unprocessed = CitationFactory.create_batch(
+        3, dataset=dataset
+    )
+    first, second, deleted = ParameterFactory.create_batch(
+        3, review=dataset.review
+    )
+    deleted.soft_delete()
+    ParameterExtractionResultFactory(citation=processed, question=first)
+    ParameterExtractionResultFactory(
+        citation=processed,
+        question=second,
+        status=ScreeningResultStatus.PENDING,
+    )
+    ParameterExtractionResultFactory(citation=partial, question=first)
+    ParameterExtractionResultFactory(citation=unprocessed, question=deleted)
+
+    url = reverse(route, args=[dataset.review_id])
+    with patch_rules(can_access_review=True):
+        for status, expected in [
+            ("processed", processed),
+            ("partially_processed", partial),
+            ("unprocessed", unprocessed),
+        ]:
+            response = vanilla_client.get(url, {"processing": status})
+            assert response.status_code == 200
+            rows = soup_from_str(response.content).select(".citation-item")
+            assert [row["id"] for row in rows] == [
+                f"parameter-extraction-row-{expected.id}"
+            ]
+
+
 @override_settings(ENABLE_HTMX_POLLING=True)
 def test_parameter_extraction_shell_renders_component_and_refresh_button(
     vanilla_client,

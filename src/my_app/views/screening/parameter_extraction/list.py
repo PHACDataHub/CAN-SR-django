@@ -1,6 +1,10 @@
 from dataclasses import dataclass
 
+from django import forms
+
 import htpy as h
+
+from proj.form_util import FormControlMixin, SelectMixin
 
 from my_app.models import (
     Citation,
@@ -36,6 +40,7 @@ from my_app.views.screening.components import (
 from my_app.views.screening.document_util_components import (
     DocumentCitationListView,
 )
+from my_app.views.screening.filters import ScreeningFilters
 from my_app.views.screening.progress import (
     PARAMETER_PROGRESS,
     CitationPhaseProgress,
@@ -56,6 +61,19 @@ from my_app.views.screening.workflows import (
 from shortcuts import BasePageTemplate, HtpyTemplateMixin
 from shortcuts import breadcrumbs as bc
 from shortcuts import cached_property, reverse, tdt
+
+
+class ParameterExtractionFilterForm(FormControlMixin, SelectMixin, forms.Form):
+    processing = forms.ChoiceField(
+        label=tdt("Processing status"),
+        required=False,
+        choices=[
+            ("", tdt("All")),
+            ("processed", tdt("Processed")),
+            ("unprocessed", tdt("Unprocessed")),
+            ("partially_processed", tdt("Partially processed")),
+        ],
+    )
 
 
 def ParameterExtractionStatus(citation_row: Citation, status_fetcher):
@@ -256,6 +274,12 @@ class ParameterExtractionPageTemplate(BasePageTemplate):
                         href=reverse("phase3_bulk_workflow", args=[review.pk]),
                     )[tdt("Run all AI")]
                 ],
+                ScreeningFilters(
+                    self.context["filter_form"],
+                    reverse(
+                        "parameter_extraction_citations_list", args=[review.id]
+                    ),
+                ),
                 component.render(),
             ],
         )
@@ -356,8 +380,17 @@ class ParameterExtractionPdfPage(BasePageTemplate):
 class ParameterExtractionBaseView(DocumentCitationListView):
     stage = ReviewStage.PARAMETER_EXTRACTION
 
+    @cached_property
+    def filter_form(self):
+        return ParameterExtractionFilterForm(self.request.GET)
+
     def get_queryset(self):
-        return super().get_queryset().add_parameter_progress()
+        citations = super().get_queryset().add_parameter_progress()
+        if self.filter_form.is_valid():
+            processing = self.filter_form.cleaned_data["processing"]
+            if processing:
+                citations = citations.filter_parameter_processing(processing)
+        return citations
 
 
 @route(
@@ -369,6 +402,9 @@ class ParameterExtractionPageView(
     HtpyTemplateMixin,
 ):
     template_component = ParameterExtractionPageTemplate
+
+    def get_context_data(self, **kwargs):
+        return super().get_context_data(filter_form=self.filter_form, **kwargs)
 
 
 @route(
