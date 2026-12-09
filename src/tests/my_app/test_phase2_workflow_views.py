@@ -53,8 +53,18 @@ def test_launch_form_and_status(vanilla_client, vanilla_user, bulk):
         assert not Phase2CitationWorkflowRequest.objects.exists()
         response = vanilla_client.post(url, {"should_download_pdf": "on"})
         assert response.status_code == 302
+        status_url = response.url
+        if bulk:
+            workflow = BulkWorkflowRequest.objects.get()
+            list_url = reverse("l2_citations_list", args=[review.pk])
+            assert response.url == f"{list_url}?open_workflow={workflow.pk}"
+            status_url = reverse(
+                "phase2_bulk_workflow_status", args=[review.pk, workflow.pk]
+            )
+            landing = vanilla_client.get(response.url)
+            assert b"data-open-bulk-workflow" in landing.content
         status_response = vanilla_client.get(
-            response.url, headers={"HX-Request": "true"}
+            status_url, headers={"HX-Request": "true"}
         )
         assert status_response.status_code == 200
         assert b"Pending" in status_response.content

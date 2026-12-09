@@ -185,7 +185,9 @@ def test_filter_form_resets_page_and_pagination_preserves_filters(
         "page": 2,
     }
     with patch_rules(can_access_review=True):
-        response = vanilla_client.get(list_url(layer, review), params)
+        response = vanilla_client.get(
+            list_url(layer, review), {**params, "open_workflow": 1}
+        )
     assert response.status_code == 200
     soup = soup_from_str(response.content)
     form = soup.find("form", {"method": "get"})
@@ -229,7 +231,7 @@ def test_filter_form_resets_page_and_pagination_preserves_filters(
     query = parse_qs(urlsplit(previous).query)
     assert query == {**params, "page": ["1"], "search": ["match"]}
     with patch_rules(can_access_review=True):
-        partial = vanilla_client.get(previous)
+        partial = vanilla_client.get(f"{previous}&open_workflow=1")
     assert partial.status_code == 200
     partial_soup = soup_from_str(partial.content)
     assert len(partial_soup.select(".citation-item")) == 10

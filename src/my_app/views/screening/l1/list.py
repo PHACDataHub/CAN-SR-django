@@ -29,15 +29,16 @@ from my_app.views.screening.progress import (
 )
 from my_app.views.screening.refresh import (
     WorkflowListRefreshMixin,
+    citation_list_page_url,
+    paginated_citation_response,
     workflow_refresh_attrs,
 )
 from my_app.views.screening.util import BADGE_CLASSES
-from my_app.views.screening.workflows import RecentBulkWorkflows
-from my_app.views.view_utils import (
-    MustAccessReviewMixin,
-    paginated_component_response,
-    url_with_same_params,
+from my_app.views.screening.workflows import (
+    OpenBulkWorkflowStatus,
+    RecentBulkWorkflows,
 )
+from my_app.views.view_utils import MustAccessReviewMixin
 from shortcuts import (
     BasePageTemplate,
     HtpyTemplateMixin,
@@ -218,7 +219,7 @@ class L1ScreeningComponent:
         )
 
     def page_url(self, page_number, path):
-        return url_with_same_params(
+        return citation_list_page_url(
             self.request,
             path=path,
             page=page_number,
@@ -239,6 +240,9 @@ class L1ScreeningPageTemplate(BasePageTemplate):
             review,
             tdt("L1 Screening"),
             [
+                OpenBulkWorkflowStatus(
+                    self.request, review, BulkWorkflowRequest.Phase.L1
+                ),
                 h.p[
                     h.a(
                         ".btn.btn-primary",
@@ -292,7 +296,7 @@ class ScreeningL1ComponentView(L1ScreeningBaseView):
             request=self.request,
         )
 
-        return paginated_component_response(
+        return paginated_citation_response(
             self.request,
             page_obj,
             component.render(),

@@ -165,7 +165,14 @@ class WorkflowLaunchView(MustAccessReviewMixin, HtpyTemplateMixin, FormView):
         return HttpResponseRedirect(self.status_url(workflow))
 
 
-class BulkResultsWorkflowView(WorkflowLaunchView):
+class BulkWorkflowLaunchView(WorkflowLaunchView):
+    def status_url(self, workflow):
+        return bulk_workflow_list_url(
+            workflow, query={"open_workflow": workflow.pk}
+        )
+
+
+class BulkResultsWorkflowView(BulkWorkflowLaunchView):
     form_class = BulkResultsWorkflowForm
 
     def queue(self, options):
@@ -178,21 +185,11 @@ class BulkResultsWorkflowView(WorkflowLaunchView):
 class BulkPhase1WorkflowView(BulkResultsWorkflowView):
     phase = BulkWorkflowRequest.Phase.L1
 
-    def status_url(self, workflow):
-        return reverse(
-            "phase1_bulk_workflow_status", args=[self.review.pk, workflow.pk]
-        )
-
 
 @route("/reviews/<int:review_id>/phase-3/", name="phase3_bulk_workflow")
 class BulkPhase3WorkflowView(BulkResultsWorkflowView):
     form_class = BulkParametersWorkflowForm
     phase = BulkWorkflowRequest.Phase.PARAMETERS
-
-    def status_url(self, workflow):
-        return reverse(
-            "phase3_bulk_workflow_status", args=[self.review.pk, workflow.pk]
-        )
 
 
 def WorkflowTaskCounts(workflow):
@@ -315,6 +312,40 @@ def bulk_workflow_status_url(workflow):
     return reverse("phase3_bulk_workflow_status", args=args)
 
 
+def bulk_workflow_list_url(workflow, *, query=None):
+    args = [workflow.review_id]
+    if workflow.phase == BulkWorkflowRequest.Phase.L1:
+        return reverse("l1_citations_list", args=args, query=query)
+    if workflow.phase == BulkWorkflowRequest.Phase.L2:
+        return reverse("l2_citations_list", args=args, query=query)
+    return reverse(
+        "parameter_extraction_citations_list", args=args, query=query
+    )
+
+
+def OpenBulkWorkflowStatus(request, review, phase):
+    workflow_id = request.GET.get("open_workflow", "")
+    if not (
+        workflow_id.isascii()
+        and workflow_id.isdecimal()
+        and len(workflow_id) <= 19
+    ):
+        return None
+    workflow = BulkWorkflowRequest.objects.filter(
+        pk=int(workflow_id), review=review, phase=phase, citation__isnull=True
+    ).first()
+    if workflow is None:
+        return None
+    return h.div(
+        hidden=True,
+        hx_get=bulk_workflow_status_url(workflow),
+        hx_trigger="load",
+        hx_target="#modal-slot",
+        hx_sync="this:drop",
+        data_open_bulk_workflow=True,
+    )
+
+
 def BulkWorkflowStatusLink(workflow, label):
     url = bulk_workflow_status_url(workflow)
     return h.a(
@@ -434,15 +465,7 @@ class BulkWorkflowStatusShell(BasePageTemplate):
     def content(self):
         workflow = self.context["object"]
         url = bulk_workflow_status_url(workflow)
-        args = [workflow.review_id]
-        if workflow.phase == BulkWorkflowRequest.Phase.L1:
-            list_url = reverse("l1_citations_list", args=args)
-        elif workflow.phase == BulkWorkflowRequest.Phase.L2:
-            list_url = reverse("l2_citations_list", args=args)
-        else:
-            list_url = reverse(
-                "parameter_extraction_citations_list", args=args
-            )
+        list_url = bulk_workflow_list_url(workflow)
         return h.div(".container")[
             h.a(href=list_url)[tdt("Back to citations")],
             h.button(

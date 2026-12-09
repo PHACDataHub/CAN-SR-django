@@ -7,9 +7,11 @@ from proj.view_util import format_timestamp
 
 from my_app.models import ScreeningResultStatus
 from my_app.queries import get_adjacent_citation_ids, get_citations_for_stage
-from my_app.views.screening.refresh import WorkflowRefreshButton
+from my_app.views.screening.refresh import (
+    WorkflowRefreshButton,
+    citation_list_page_url,
+)
 from my_app.views.screening.util import BADGE_CLASSES
-from my_app.views.view_utils import url_with_same_params
 from shortcuts import breadcrumbs as bc
 from shortcuts import reverse, tdt
 
@@ -220,7 +222,7 @@ def CitationPagination(
         h.button(
             ".btn.btn-outline-primary.btn-sm",
             type="button",
-            hx_get=url_with_same_params(
+            hx_get=citation_list_page_url(
                 request, path=component_url, page=page_number
             ),
             hx_target=f"#{component_id}",

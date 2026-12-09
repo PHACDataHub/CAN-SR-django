@@ -43,12 +43,15 @@ from my_app.views.screening.progress import (
     PhaseProgressSummary,
 )
 from my_app.views.screening.question_panels import QuestionPanels
-from my_app.views.screening.refresh import workflow_refresh_attrs
+from my_app.views.screening.refresh import (
+    citation_list_page_url,
+    paginated_citation_response,
+    workflow_refresh_attrs,
+)
 from my_app.views.screening.util import can_start_parameter_extraction
-from my_app.views.screening.workflows import RecentBulkWorkflows
-from my_app.views.view_utils import (
-    paginated_component_response,
-    url_with_same_params,
+from my_app.views.screening.workflows import (
+    OpenBulkWorkflowStatus,
+    RecentBulkWorkflows,
 )
 from shortcuts import BasePageTemplate, HtpyTemplateMixin
 from shortcuts import breadcrumbs as bc
@@ -223,7 +226,7 @@ class ParameterExtractionComponent:
         )
 
     def page_url(self, page_number, path):
-        return url_with_same_params(
+        return citation_list_page_url(
             self.request,
             path=path,
             page=page_number,
@@ -244,6 +247,9 @@ class ParameterExtractionPageTemplate(BasePageTemplate):
             review,
             tdt("Parameter extraction"),
             [
+                OpenBulkWorkflowStatus(
+                    self.request, review, BulkWorkflowRequest.Phase.PARAMETERS
+                ),
                 h.p[
                     h.a(
                         ".btn.btn-primary",
@@ -378,7 +384,7 @@ class ParameterExtractionComponentView(ParameterExtractionBaseView):
             request=self.request,
         )
 
-        return paginated_component_response(
+        return paginated_citation_response(
             self.request,
             page_obj,
             component.render(),
