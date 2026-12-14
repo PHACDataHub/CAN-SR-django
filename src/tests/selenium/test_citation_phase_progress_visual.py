@@ -159,16 +159,31 @@ def test_citation_phase_progress_visual(
         live_server.url
         + reverse(f"{list_prefix}_citations_list", args=[dataset.review_id])
     )
-    summary = driver.find_element(By.CLASS_NAME, "phase-progress-summary")
-    assert [
-        item.text for item in summary.find_elements(By.TAG_NAME, "dt")
-    ] == labels
-    assert [
-        item.text for item in summary.find_elements(By.TAG_NAME, "dd")
-    ] == ["1"] * len(labels)
-    assert save_screenshot(
-        driver, f"{list_prefix}-progress-summary", element=summary
-    ).is_file()
+    if phase == 3:
+        summary = driver.find_element(By.CLASS_NAME, "phase-progress-summary")
+        assert [
+            item.text for item in summary.find_elements(By.TAG_NAME, "dt")
+        ] == labels
+        assert [
+            item.text for item in summary.find_elements(By.TAG_NAME, "dd")
+        ] == ["1"] * len(labels)
+        assert save_screenshot(
+            driver, f"{list_prefix}-progress-summary", element=summary
+        ).is_file()
+    else:
+        assert not driver.find_elements(
+            By.CLASS_NAME, "phase-progress-summary"
+        )
+        panel = driver.find_element(
+            By.ID, f"{list_prefix}-screening-progress-panel"
+        )
+        assert [
+            caption.text
+            for caption in panel.find_elements(By.TAG_NAME, "caption")
+        ] == ["Overall screening status"]
+        assert save_screenshot(
+            driver, f"{list_prefix}-progress-panel", element=panel
+        ).is_file()
     rows = driver.find_elements(By.CLASS_NAME, "citation-item")
     progress_text = ".citation-phase-progress-text"
     row_labels = [

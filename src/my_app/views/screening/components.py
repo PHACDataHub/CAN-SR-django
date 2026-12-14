@@ -119,23 +119,16 @@ def ScreeningStatusTable(title, rows):
 def WorkflowProgressPanel(
     panel_id,
     metrics,
-    status_counts=None,
+    overall_status_counts=None,
     statistics_url=None,
     phase_progress=None,
 ):
-    tables = None
-    if status_counts is not None:
-        tables = h.div(".row.g-3.mt-1")[
-            [
-                h.div(".col-12")[
-                    ScreeningStatusTable(title, status_counts[key])
-                ]
-                for key, title in (
-                    ("ai", tdt("AI status")),
-                    ("human", tdt("Human status")),
-                    ("overall", tdt("Overall screening status")),
-                )
-            ]
+    status_table = None
+    if overall_status_counts is not None:
+        status_table = h.div(".mt-3")[
+            ScreeningStatusTable(
+                tdt("Overall screening status"), overall_status_counts
+            )
         ]
 
     statistics_button = None
@@ -164,7 +157,7 @@ def WorkflowProgressPanel(
                 for label, value in metrics
             ]
         ],
-        tables,
+        status_table,
         statistics_button,
     ]
 

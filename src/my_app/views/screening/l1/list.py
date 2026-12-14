@@ -9,7 +9,7 @@ from my_app.models import (
 from my_app.models.workflow import BulkWorkflowRequest
 from my_app.queries import (
     L1ScreeningStatusFetcher,
-    get_screening_status_counts,
+    get_overall_screening_status_counts,
 )
 from my_app.router import route
 from my_app.views.screening.components import (
@@ -25,7 +25,6 @@ from my_app.views.screening.progress import (
     L1_PROGRESS,
     CitationPhaseProgressText,
     FilteredScreeningProgress,
-    PhaseProgressSummary,
 )
 from my_app.views.screening.refresh import (
     WorkflowListRefreshMixin,
@@ -191,14 +190,11 @@ class L1ScreeningComponent:
     def render_progress_panel(self):
         return WorkflowProgressPanel(
             "l1-screening-progress-panel",
-            phase_progress=PhaseProgressSummary(
-                self.citation_rows.add_l1_progress(), L1_PROGRESS
-            ),
             metrics=[
                 (tdt("Total citations"), self.total_citations),
                 (tdt("Screening questions"), self.screening_question_count),
             ],
-            status_counts=get_screening_status_counts(
+            overall_status_counts=get_overall_screening_status_counts(
                 self.citation_rows, "l1"
             ),
             statistics_url=reverse(

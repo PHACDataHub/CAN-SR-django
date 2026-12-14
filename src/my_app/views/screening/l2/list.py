@@ -11,7 +11,7 @@ from my_app.queries import (
     L2ScreeningStatusFetcher,
     ReviewStage,
     get_citations_for_stage,
-    get_screening_status_counts,
+    get_overall_screening_status_counts,
 )
 from my_app.router import route
 from my_app.views.pdf_components import (
@@ -37,7 +37,6 @@ from my_app.views.screening.progress import (
     L2_PROGRESS,
     CitationPhaseProgressText,
     FilteredScreeningProgress,
-    PhaseProgressSummary,
 )
 from my_app.views.screening.refresh import (
     citation_list_page_url,
@@ -149,9 +148,6 @@ class L2ScreeningComponent:
     def render_progress_panel(self):
         return WorkflowProgressPanel(
             "l2-screening-progress-panel",
-            phase_progress=PhaseProgressSummary(
-                self.citation_rows.add_l2_progress(), L2_PROGRESS
-            ),
             metrics=[
                 (tdt("Total citations"), self.total_citations),
                 (
@@ -163,7 +159,7 @@ class L2ScreeningComponent:
                 ),
                 (tdt("Screening questions"), self.screening_question_count),
             ],
-            status_counts=get_screening_status_counts(
+            overall_status_counts=get_overall_screening_status_counts(
                 self.citation_rows, "l2"
             ),
             statistics_url=reverse(

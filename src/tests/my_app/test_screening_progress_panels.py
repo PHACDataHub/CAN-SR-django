@@ -113,33 +113,17 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
             )
     assert metrics["Total citations"] == "3"
     summary = panel.select_one(".phase-progress-summary")
-    counts = {
-        label.get_text(): value.get_text()
-        for label, value in zip(summary.select("dt"), summary.select("dd"))
-    }
-    expected_counts = {
-        "l1": {
-            "Not started": "2",
-            "Partially screened": "1",
-            "Fully screened": "0",
-        },
-        "l2": {
-            "Not started": "1",
-            "PDF available": "0",
-            "PDF processed": "0",
-            "Partially screened": "1",
-            "Fully screened": "0",
-        },
-        "parameter_extraction": {
-            "Not started": "1",
-            "Parameters partially extracted": "0",
-            "All parameters extracted": "0",
-        },
-    }
-    assert counts == expected_counts[stage]
     if stage != "l1":
         assert metrics["Screened-in citations from L1"] == "2"
     if stage == "parameter_extraction":
+        assert {
+            label.get_text(): value.get_text()
+            for label, value in zip(summary.select("dt"), summary.select("dd"))
+        } == {
+            "Not started": "1",
+            "Parameters partially extracted": "0",
+            "All parameters extracted": "0",
+        }
         assert metrics["Screened-in citations from L2"] == "1"
         assert len(metrics) == 3
         assert not panel.select("table")
@@ -153,22 +137,21 @@ def test_progress_panel_counts_all_review_citations_and_stage_statuses(
         }
         for table in panel.select("table")
     }
-    total = 3
-    human_counts = {"In": "2", "Out": "0", "Unanswered": "1"}
-    if stage == "l2":
-        total = 2
-        human_counts = {"In": "1", "Out": "1", "Unanswered": "0"}
-    assert tables["AI status"] == {
-        "Not screened yet": str(total - 1),
-        "Auto excluded": "0",
-        "Confidently included": "0",
-        "Ambiguously included": "1",
-    }
-    assert tables["Human status"] == human_counts
-    assert tables["Overall screening status"] == {
-        **human_counts,
+    assert summary is None
+    overall_counts = {
+        "In": "2",
+        "Out": "0",
+        "Unanswered": "1",
         "Ambiguous": "0",
     }
+    if stage == "l2":
+        overall_counts = {
+            "In": "1",
+            "Out": "1",
+            "Unanswered": "0",
+            "Ambiguous": "0",
+        }
+    assert tables == {"Overall screening status": overall_counts}
 
 
 @pytest.mark.parametrize(
