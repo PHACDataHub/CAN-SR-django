@@ -28,6 +28,7 @@ class ReviewTablePage(BasePageTemplate):
                 sort_form=self.context["sort_form"],
                 request=self.request,
                 title=title,
+                excel_export_url=self.context["excel_export_url"],
             ),
         ]
 

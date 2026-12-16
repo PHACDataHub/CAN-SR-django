@@ -288,6 +288,21 @@ def test_answer_table_keeps_human_only_rows_and_timestamps(
     ]
     assert [row.ai_updated_at for row in rows] == [None, result.updated_at]
     assert b"Human-only review notes" in response.content
+    with patch_rules(can_access_review=True):
+        exported = vanilla_client.get(
+            reverse(
+                f"{stage}_ai_answer_table_excel",
+                args=[first.dataset.review_id],
+            ),
+            params,
+        )
+    headers, *data = excel_rows(exported)
+    assert [row[headers.index("Title")] for row in data] == ["Z", "A"]
+    assert data[0][headers.index("Human notes")] == "Human-only review notes"
+    assert (
+        data[0][headers.index("Human answer last updated")]
+        == "2026-01-03 00:00:00"
+    )
     assert [row.citation_id for row in by_title.context["page_obj"]] == [
         first.pk,
         second.pk,
@@ -448,3 +463,77 @@ def test_status_filters_have_distinct_labels():
         for column in table.enabled_columns
         if column.key in table.filter_forms
     ]
+
+
+def test_citation_excel_export_uses_applied_table_state(vanilla_client):
+    citations = [
+        CitationFactory(title="=1+1", abstract="Full abstract " * 20),
+    ]
+    citations.extend(
+        CitationFactory(
+            dataset=citations[0].dataset,
+            title=f"Citation {index:02}",
+        )
+        for index in range(25)
+    )
+    for citation in citations:
+        CitationValidationFactory(citation=citation)
+    CitationFactory(dataset=citations[0].dataset, title="Filtered out")
+    CitationValidationFactory()
+    args = [citations[0].dataset.review_id]
+    export_url = reverse("citation_table_excel", args=args)
+    params = selection(
+        "title",
+        "abstract",
+        "l1_human_status",
+        page=2,
+        **{
+            "filter_form_l1_human_status-status": CitationHumanStatus.In,
+            "sort_form-column": "title",
+            "sort_form-direction": "desc",
+        },
+    )
+    with patch_rules(can_access_review=False):
+        assert vanilla_client.get(export_url, params).status_code == 403
+    with patch_rules(can_access_review=True):
+        page = vanilla_client.get(reverse("citation_table", args=args), params)
+        response = vanilla_client.get(export_url, params)
+
+    params.pop("page")
+    href = f'{export_url}?{params.urlencode().replace("&", "&amp;")}'
+    assert href in page.content.decode()
+    rows = excel_rows(response)
+    assert rows[0] == ("Title", "Abstract", "L1 human validation")
+    assert [row[0] for row in rows[1:]] == [
+        citation.title for citation in reversed(citations)
+    ]
+    assert rows[-1][1] == citations[0].abstract
+
+
+def excel_rows(response):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    assert response.status_code == 200
+    assert response["Content-Disposition"].startswith("attachment; filename=")
+    workbook = load_workbook(
+        BytesIO(response.content), read_only=True, data_only=True
+    )
+    try:
+        return list(workbook.active.values)
+    finally:
+        workbook.close()
+
+
+def test_dataset_excel_exports_plaintext_titles(vanilla_client):
+    citation = CitationFactory(title="Research & evidence")
+    with patch_rules(can_access_review=True):
+        response = vanilla_client.get(
+            reverse(
+                "citation_dataset_excel", args=[citation.dataset.review_id]
+            ),
+            selection("title"),
+        )
+
+    assert excel_rows(response) == [("Title",), (citation.title,)]
