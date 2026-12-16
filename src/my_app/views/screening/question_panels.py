@@ -7,7 +7,6 @@ import htpy as h
 from proj.htpy import definition_list as DefList
 from proj.htpy.components import PercentFormatter
 
-from my_app.constants import DEFAULT_CONFIDENCE
 from my_app.models import (
     L1HumanAnswer,
     L1ScreeningQuestion,
@@ -25,6 +24,7 @@ from my_app.views.pdf_components import EvidenceDefinitionItems
 from my_app.views.screening.components import (
     CriticalAgentDefinitionItems,
     SelectedOption,
+    screening_confidence_threshold,
 )
 from shortcuts import cached_property, reverse, tdt
 
@@ -207,12 +207,7 @@ class QuestionPanel:
 
     @cached_property
     def confidence_threshold(self):
-        threshold = getattr(self.question, "confidence", None)
-        if threshold is None:
-            threshold = self.review.confidence
-        if threshold is None:
-            threshold = DEFAULT_CONFIDENCE
-        return threshold
+        return screening_confidence_threshold(self.question, self.review)
 
     def below_confidence(self, result):
         return (
@@ -410,7 +405,10 @@ class QuestionPanel:
             if self.result.explanation:
                 items.append((tdt("AI explanation"), self.result.explanation))
             if not self.parameter:
-                items += CriticalAgentDefinitionItems(self.result)
+                items += CriticalAgentDefinitionItems(
+                    self.result,
+                    threshold=self.confidence_threshold,
+                )
             if self.critical is not None and self.critical.error:
                 items.append(
                     (tdt("Critical agent error"), self.critical.error)
