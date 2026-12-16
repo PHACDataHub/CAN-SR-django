@@ -4,6 +4,7 @@ from django.urls import reverse
 
 import pytest
 from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import Select
 
 from my_app.model_factories import (
     CitationDatasetFactory,
@@ -13,6 +14,8 @@ from my_app.model_factories import (
     L1ScreeningResultFactory,
     L2ScreeningQuestionFactory,
     L2ScreeningResultFactory,
+    ParameterExtractionResultFactory,
+    ParameterFactory,
 )
 from my_app.models import ScreeningResultStatus
 
@@ -85,4 +88,39 @@ def test_filtered_screening_progress_visual(
 
     assert save_screenshot(
         driver, f"{stage}-filtered-screening-progress", element=progress
+    ).is_file()
+
+
+def test_parameter_processing_filter_visual(
+    live_server, driver, admin_user, force_login, save_screenshot, settings
+):
+    settings.ENABLE_HTMX_POLLING = False
+    dataset = CitationDatasetFactory(review__disable_filtering=True)
+    partial, unprocessed = CitationFactory.create_batch(2, dataset=dataset)
+    parameter, _ = ParameterFactory.create_batch(2, review=dataset.review)
+    ParameterExtractionResultFactory(citation=partial, question=parameter)
+
+    force_login(admin_user)
+    path = reverse(
+        "parameter_extraction_citations_list", args=[dataset.review_id]
+    )
+    driver.get(f"{live_server.url}{path}")
+    driver.find_element(
+        By.CSS_SELECTOR, "details:has(#screening-filters) summary"
+    ).click()
+    Select(driver.find_element(By.NAME, "processing")).select_by_value(
+        "partially_processed"
+    )
+    driver.find_element(By.CSS_SELECTOR, "#screening-filters button").click()
+
+    assert driver.find_element(
+        By.ID, f"parameter-extraction-row-{partial.pk}"
+    ).is_displayed()
+    assert not driver.find_elements(
+        By.ID, f"parameter-extraction-row-{unprocessed.pk}"
+    )
+    assert save_screenshot(
+        driver,
+        "parameter-processing-filter",
+        element=driver.find_element(By.ID, "screening-filters"),
     ).is_file()

@@ -56,12 +56,8 @@ def test_bulk_launch_status_and_list_links(
         bulk = BulkWorkflowRequest.objects.get()
         assert bulk.phase == phase
         assert bulk.requested_by == vanilla_user
-        shell = vanilla_client.get(response.url)
-        assert shell.status_code == 200
-        assert b'hx-trigger="load, click"' in shell.content
-        status = vanilla_client.get(
-            response.url, headers={"HX-Request": "true"}
-        )
+        modal_url = status_url(phase, review, bulk)
+        status = vanilla_client.get(modal_url, headers={"HX-Request": "true"})
         assert b"data-modal" in status.content
         assert status.status_code == 200
         assert b"Pending" in status.content
@@ -80,7 +76,12 @@ def test_bulk_launch_status_and_list_links(
                 args=[review.pk, citations[0].pk],
             )
         assert detail_url in status.content.decode()
+        assert response.url == f"{list_url}?open_workflow={bulk.pk}"
+        landing = vanilla_client.get(response.url).content.decode()
+        assert f'hx-get="{modal_url}" hx-trigger="load"' in landing
+        assert "data-open-bulk-workflow" in landing
         listing = vanilla_client.get(list_url).content.decode()
+        assert "data-open-bulk-workflow" not in listing
         assert url in listing
 
 

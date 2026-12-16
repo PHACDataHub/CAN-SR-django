@@ -90,6 +90,14 @@ function configureHtmx() {
         }
     });
 
+    document.body.addEventListener('htmx:afterSwap', (event) => {
+        if (event.detail.requestConfig?.elt?.hasAttribute('data-open-bulk-workflow')) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('open_workflow');
+            window.history.replaceState(window.history.state, '', url);
+        }
+    });
+
     document.body.addEventListener('htmx:configRequest', (event) => {
         event.detail.headers['X-CSRFToken'] = csrfToken;
     });

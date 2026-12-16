@@ -7,9 +7,11 @@ from proj.view_util import format_timestamp
 
 from my_app.models import ScreeningResultStatus
 from my_app.queries import get_adjacent_citation_ids, get_citations_for_stage
-from my_app.views.screening.refresh import WorkflowRefreshButton
+from my_app.views.screening.refresh import (
+    WorkflowRefreshButton,
+    citation_list_page_url,
+)
 from my_app.views.screening.util import BADGE_CLASSES
-from my_app.views.view_utils import url_with_same_params
 from shortcuts import breadcrumbs as bc
 from shortcuts import reverse, tdt
 
@@ -117,23 +119,16 @@ def ScreeningStatusTable(title, rows):
 def WorkflowProgressPanel(
     panel_id,
     metrics,
-    status_counts=None,
+    overall_status_counts=None,
     statistics_url=None,
     phase_progress=None,
 ):
-    tables = None
-    if status_counts is not None:
-        tables = h.div(".row.g-3.mt-1")[
-            [
-                h.div(".col-12")[
-                    ScreeningStatusTable(title, status_counts[key])
-                ]
-                for key, title in (
-                    ("ai", tdt("AI status")),
-                    ("human", tdt("Human status")),
-                    ("overall", tdt("Overall screening status")),
-                )
-            ]
+    status_table = None
+    if overall_status_counts is not None:
+        status_table = h.div(".mt-3")[
+            ScreeningStatusTable(
+                tdt("Overall screening status"), overall_status_counts
+            )
         ]
 
     statistics_button = None
@@ -162,7 +157,7 @@ def WorkflowProgressPanel(
                 for label, value in metrics
             ]
         ],
-        tables,
+        status_table,
         statistics_button,
     ]
 
@@ -220,7 +215,7 @@ def CitationPagination(
         h.button(
             ".btn.btn-outline-primary.btn-sm",
             type="button",
-            hx_get=url_with_same_params(
+            hx_get=citation_list_page_url(
                 request, path=component_url, page=page_number
             ),
             hx_target=f"#{component_id}",

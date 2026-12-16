@@ -14,6 +14,7 @@ from my_app.services.phase2_workflow import (
 from my_app.views.screening.workflows import (
     RERUN_RESULTS_HELP,
     BulkWorkflowForm,
+    BulkWorkflowLaunchView,
     BulkWorkflowStatusView,
     WorkflowLaunchView,
     WorkflowStatusTemplate,
@@ -82,18 +83,14 @@ class Phase2WorkflowView(WorkflowLaunchView):
 
 
 @route("/reviews/<int:review_id>/phase-2/", name="phase2_bulk_workflow")
-class BulkPhase2WorkflowView(Phase2WorkflowView):
+class BulkPhase2WorkflowView(BulkWorkflowLaunchView):
+    phase = BulkWorkflowRequest.Phase.L2
     form_class = BulkPhase2WorkflowForm
 
     def queue(self, options):
         return QueueBulkWorkflowService(
             self.review, requested_by=self.request.user, **options
         ).perform()
-
-    def status_url(self, workflow):
-        return reverse(
-            "phase2_bulk_workflow_status", args=[self.review.pk, workflow.pk]
-        )
 
 
 @route(

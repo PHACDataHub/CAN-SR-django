@@ -128,6 +128,23 @@ class CitationQuerySet(models.QuerySet):
             screening=False,
         )
 
+    def filter_parameter_processing(self, status):
+        parameters = Parameter.active_objects.filter(
+            review_id=OuterRef("dataset__review_id")
+        )
+        results = ParameterExtractionResult.objects.filter(
+            citation_id=OuterRef(OuterRef("pk")),
+            question_id=OuterRef("pk"),
+        )
+        has_result = Exists(parameters.filter(Exists(results)))
+        if status == "unprocessed":
+            return self.filter(~has_result)
+
+        missing_result = Exists(parameters.filter(~Exists(results)))
+        if status == "processed":
+            return self.filter(has_result, ~missing_result)
+        return self.filter(has_result, missing_result)
+
     def _validation_value(self, stage, field):
         return models.Subquery(
             CitationValidation.objects.filter(

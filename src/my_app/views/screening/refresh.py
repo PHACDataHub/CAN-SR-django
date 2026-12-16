@@ -1,9 +1,38 @@
-from django.http import Http404
+from django.http import Http404, HttpResponse
 
 import htpy as h
 
 from proj.htpy.util import polling_attrs
 from proj.text import tdt
+
+from my_app.views.view_utils import url_with_same_params
+
+
+def citation_list_page_url(request, path, page):
+    return url_with_same_params(
+        request, path=path, page=page, open_workflow=None
+    )
+
+
+def paginated_citation_response(
+    request,
+    page_obj,
+    component,
+    shell_url,
+    **response_kwargs,
+):
+    response_headers = {
+        "HX-Push-Url": citation_list_page_url(
+            request,
+            path=shell_url,
+            page=page_obj.number,
+        )
+    }
+    return HttpResponse(
+        str(component),
+        headers=response_headers,
+        **response_kwargs,
+    )
 
 
 def WorkflowRefreshButton():

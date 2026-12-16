@@ -175,7 +175,12 @@ def test_bulk_custom_range_screenshots(
     from selenium.webdriver.support.ui import WebDriverWait
 
     context_phase = 1 if phase == 2 else phase
-    review, citations, question, _ = bulk_context(context_phase, count=3)
+    citation_count = 3
+    if phase == 1:
+        citation_count = 11
+    review, citations, question, _ = bulk_context(
+        context_phase, count=citation_count
+    )
     if phase == 2:
         for citation in citations:
             CitationValidationFactory(citation=citation)
@@ -219,8 +224,37 @@ def test_bulk_custom_range_screenshots(
     end.send_keys("3")
     driver.find_element(*submit_locator).click()
     wait.until(ec.url_changes(url))
-    wait.until(
-        ec.visibility_of_element_located((By.ID, "bulk-workflow-status-modal"))
+    modal_locator = (By.ID, "bulk-workflow-status-modal")
+    modal = wait.until(ec.visibility_of_element_located(modal_locator))
+
+    list_routes = {
+        1: "l1_citations_list",
+        2: "l2_citations_list",
+        3: "parameter_extraction_citations_list",
+    }
+    list_url = live_server.url + reverse(list_routes[phase], args=[review.pk])
+    wait.until(ec.url_to_be(list_url))
+    assert save_screenshot(
+        driver,
+        snapshot_name=f"phase{phase}-bulk-launched-from-list-{viewport}",
+    ).is_file()
+    modal.find_element(By.CSS_SELECTOR, "button[data-modal-close]").click()
+    wait.until(ec.invisibility_of_element_located(modal_locator))
+    driver.find_element(By.ID, "refresh-button").click()
+    wait.until(ec.url_to_be(f"{list_url}?page=1"))
+    page_url = f"{list_url}?page=1"
+    if phase == 1:
+        driver.find_element(
+            By.XPATH, "//button[normalize-space()='Next']"
+        ).click()
+        page_url = f"{list_url}?page=2"
+        wait.until(ec.url_to_be(page_url))
+
+    driver.refresh()
+    assert driver.current_url == page_url
+    assert not driver.find_elements(By.ID, "bulk-workflow-status-modal")
+    assert not driver.find_elements(
+        By.CSS_SELECTOR, "[data-open-bulk-workflow]"
     )
 
     bulk = BulkWorkflowRequest.objects.get(review=review, phase=phase)
@@ -231,7 +265,7 @@ def test_bulk_custom_range_screenshots(
     else:
         results = bulk.parameter_results
     assert set(results.values_list("citation_id", flat=True)) == {
-        citation.pk for citation in citations[1:]
+        citation.pk for citation in citations[1:3]
     }
 
 

@@ -22,7 +22,7 @@ from my_app.queries import (
 from my_app.router import route
 from my_app.views.screening.components import CitationScreeningProgress
 from my_app.views.screening.progress import L1_PROGRESS, L2_PROGRESS
-from my_app.views.screening.question_panels import STAGE_MODELS
+from my_app.views.screening.question_panels import STAGE_MODELS, QuestionPanels
 from my_app.views.view_utils import MustAccessReviewMixin
 from shortcuts import (
     GenericForm,
@@ -333,9 +333,15 @@ class CitationValidationView(MustAccessReviewMixin, View):
             stats = get_l1_screening_progress_stats(self.review.pk)
         else:
             stats = get_l2_screening_progress_stats(self.review.pk)
+        panels = QuestionPanels(control.citation, self.review, control.stage)
         return HttpResponse(
             h.fragment[
-                control.render(), CitationScreeningProgress(stats, oob=True)
+                control.render(),
+                CitationScreeningProgress(stats, oob=True),
+                [
+                    panels.panel(question).render_summary(oob=True)
+                    for question in panels.questions
+                ],
             ],
             headers=headers,
         )

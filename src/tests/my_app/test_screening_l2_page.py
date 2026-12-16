@@ -323,11 +323,11 @@ def test_screen_l2_row_details_view_renders_citation_and_results(
     assert "citation_pdf.css" in body
     assert 'class="btn btn-xs btn-outline-primary evidence-chip"' in body
     assert (
-        'data-evidence-type="sentence" data-evidence-index="1">Sentence 1</button>'
+        'data-evidence-type="sentence" data-evidence-index="1" aria-label="Sentence 1">#1</button>'
         in body
     )
     assert (
-        'data-evidence-type="sentence" data-evidence-index="3">Sentence 3</button>'
+        'data-evidence-type="sentence" data-evidence-index="3" aria-label="Sentence 3">#3</button>'
         in body
     )
     assert (
@@ -541,7 +541,7 @@ def test_l2_validation_creates_human_answer_matching_ai_answer(
     assert human_answer.question == question
     assert human_answer.selected_option == selected_option
     assert human_answer.notes is None
-    assert "Included" in body
+    assert "Completed · Screen in" in body
     assert "Modify human answer" in body
     assert f'id="l2-validate-answer-{result.id}"' not in body
 
