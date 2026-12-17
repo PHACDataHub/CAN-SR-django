@@ -1,6 +1,10 @@
 from typing import NamedTuple
 
+from django.urls import reverse
+
 import pytest
+from bs4 import BeautifulSoup
+from phac_aspc.rules import patch_rules
 
 from my_app.constants import DEFAULT_CONFIDENCE
 from my_app.model_factories import (
@@ -24,6 +28,7 @@ from my_app.models import (
     L2CriticalScreeningResult,
     ScreeningActions,
     ScreeningResultStatus,
+    ValidationDecision,
 )
 from my_app.queries import ReviewStage, get_citations_for_stage
 
@@ -123,6 +128,106 @@ def test_no_active_answers_is_unanswered(layer):
     assert get_status(layer, citation) == CitationStatus.Unanswered
     layer.question_factory(review=citation.dataset.review)
     assert get_status(layer, citation) == CitationStatus.Unanswered
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(
+            (DEFAULT_CONFIDENCE, CitationAIStatus.AutoExcluded),
+            id="confident-exclusion",
+        ),
+        pytest.param(
+            (0.86, CitationAIStatus.AmbiguouslyIncluded),
+            id="86-percent-critical-agreement",
+        ),
+    ]
+)
+def mixed_ai_answers(layer, request):
+    critical_confidence, expected_status = request.param
+    citation = CitationFactory()
+    review = citation.dataset.review
+    exclusion, inclusion, disputed = layer.question_factory.create_batch(
+        3, review=review
+    )
+    make_ai(
+        layer,
+        citation,
+        exclusion,
+        ScreeningActions.ScreenOut,
+        critical_confidence=critical_confidence,
+    )
+    make_ai(layer, citation, inclusion)
+    result = make_ai(layer, citation, disputed)
+    critical = result.critical_result
+    critical.selected_option = layer.option_factory(
+        question=disputed, screening_action=ScreeningActions.ScreenOut
+    )
+    critical.save(update_fields=["selected_option"])
+    return citation, expected_status
+
+
+def test_ai_status_with_mixed_answers(layer, mixed_ai_answers):
+    citation, expected_status = mixed_ai_answers
+    queryset = getattr(Citation.objects, f"add_{layer.stage}_ai_status")()
+    annotated = queryset.get(pk=citation.pk)
+    assert getattr(annotated, f"{layer.stage}_ai_status") == expected_status
+
+
+@pytest.mark.view
+def test_citation_detail_ai_decision_with_mixed_answers(
+    vanilla_client, layer, mixed_ai_answers
+):
+    citation, expected_status = mixed_ai_answers
+    route = "l1_citation_detail"
+    if layer.stage == "l2":
+        route = "l2_citation_detail"
+    url = reverse(route, args=[citation.dataset.review_id, citation.pk])
+    with patch_rules(can_access_review=True):
+        response = vanilla_client.get(url)
+    assert response.status_code == 200
+    page = BeautifulSoup(response.content, "html.parser")
+    decision = page.select_one("#citation-validation-ai-decision strong")
+    if expected_status == CitationAIStatus.AutoExcluded:
+        assert decision is not None
+        assert decision.get_text(strip=True) == ValidationDecision.Out.label
+    else:
+        assert decision is not None
+        assert decision.get_text(strip=True) == "Needs human review"
+        validation = page.select_one("#citation-validation")
+        assert (
+            validation.select_one('input[name="ai_baseline"]')["value"] == ""
+        )
+        assert "Was AI correct?" not in validation.get_text()
+        panels = page.select(".question-panel")
+        assert (
+            sum(
+                panel.select_one(".question-summary strong.text-danger")
+                is not None
+                for panel in panels
+            )
+            == 2
+        )
+        low_confidence = next(
+            alert
+            for alert in page.select(".question-panel .alert-danger")
+            if "Critical agent agrees (confidence 86%)" in alert.get_text()
+        )
+        assert (
+            "below the required threshold of 90%" in low_confidence.get_text()
+        )
+        validation_url = reverse(
+            "citation_validation",
+            args=[citation.dataset.review_id, citation.pk, layer.stage],
+        )
+        with patch_rules(can_access_review=True):
+            response = vanilla_client.post(
+                validation_url,
+                {"ai_baseline": "", "decision": ValidationDecision.Out},
+            )
+        assert response.status_code == 200
+        validation_record = citation.validations.get(stage=layer.stage)
+        assert validation_record.decision == ValidationDecision.Out
+        assert validation_record.ai_decision is None
 
 
 @pytest.mark.parametrize(

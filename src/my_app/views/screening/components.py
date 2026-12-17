@@ -5,6 +5,7 @@ import htpy as h
 from proj.htpy.components import PercentFormatter
 from proj.view_util import format_timestamp
 
+from my_app.constants import DEFAULT_CONFIDENCE
 from my_app.models import ScreeningResultStatus
 from my_app.queries import get_adjacent_citation_ids, get_citations_for_stage
 from my_app.views.screening.refresh import (
@@ -16,7 +17,16 @@ from shortcuts import breadcrumbs as bc
 from shortcuts import reverse, tdt
 
 
-def CriticalAgentDefinitionItems(result):
+def screening_confidence_threshold(question, review):
+    threshold = getattr(question, "confidence", None)
+    if threshold is None:
+        threshold = review.confidence
+    if threshold is None:
+        threshold = DEFAULT_CONFIDENCE
+    return threshold
+
+
+def CriticalAgentDefinitionItems(result, *, threshold=None):
     if result.status != ScreeningResultStatus.COMPLETED:
         return []
 
@@ -33,13 +43,31 @@ def CriticalAgentDefinitionItems(result):
             tdt("Critical agent review is loading.")
         ]
     elif critical_result.selected_option_id is None:
-        review = h.div(".alert.alert-success.py-2.mb-0")[
-            tdt("Critical agent agrees"),
-            " (",
-            tdt("confidence"),
-            " ",
-            PercentFormatter(critical_result.confidence),
-            ")",
+        if threshold is None:
+            question = result.question
+            threshold = screening_confidence_threshold(
+                question, question.review
+            )
+        confidence = critical_result.confidence
+        alert_class = "alert-success"
+        explanation = None
+        if confidence is None:
+            alert_class = "alert-danger"
+            agreement = tdt("Critical agent agrees")
+            explanation = tdt(
+                "Critical agreement confidence was not recorded."
+            )
+        else:
+            agreement = tdt(
+                "Critical agent agrees (confidence {confidence})"
+            ).format(confidence=PercentFormatter(confidence))
+            if confidence < threshold:
+                alert_class = "alert-danger"
+                explanation = tdt(
+                    "The confidence is below the required threshold of {threshold}."
+                ).format(threshold=f"{threshold * 100:.6g}%")
+        review = h.div(class_=f"alert {alert_class} py-2 mb-0")[
+            agreement, h.div[explanation] if explanation else None
         ]
     else:
         review = h.div(".alert.alert-danger.py-2.mb-0")[

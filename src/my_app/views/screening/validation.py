@@ -21,7 +21,6 @@ from my_app.queries import (
 )
 from my_app.router import route
 from my_app.views.screening.components import CitationScreeningProgress
-from my_app.views.screening.progress import L1_PROGRESS, L2_PROGRESS
 from my_app.views.screening.question_panels import STAGE_MODELS, QuestionPanels
 from my_app.views.view_utils import MustAccessReviewMixin
 from shortcuts import (
@@ -64,14 +63,14 @@ class CitationValidationControl:
         ).first()
 
     @cached_property
+    def ai_status(self):
+        return getattr(self.citation, f"{self.stage}_ai_status")
+
+    @cached_property
     def ai_baseline(self):
-        status = getattr(self.citation, f"{self.stage}_ai_status")
-        if status == CitationAIStatus.AutoExcluded:
+        if self.ai_status == CitationAIStatus.AutoExcluded:
             return ValidationDecision.Out
-        labels = (
-            L1_PROGRESS if self.stage == ValidationStage.L1 else L2_PROGRESS
-        )
-        if self.citation.phase_progress == len(labels) - 1:
+        if self.ai_status == CitationAIStatus.ConfidentlyIncluded:
             return ValidationDecision.In
         return ""
 
@@ -222,6 +221,16 @@ class CitationValidationControl:
         guidance = None
         if self.ai_baseline:
             ai_line = self.ai_decision_line()
+        elif self.ai_status == CitationAIStatus.AmbiguouslyIncluded:
+            ai_line = h.div(
+                ".mb-2",
+                id="citation-validation-ai-decision",
+                tabindex="-1",
+            )[
+                tdt("AI screening decision:"),
+                " ",
+                h.strong(".badge.text-bg-warning")[tdt("Needs human review")],
+            ]
         elif self.validation:
             guidance = h.p(".small.mt-2.mb-0")[
                 tdt("You can still run AI screening manually if needed.")
@@ -252,8 +261,8 @@ class CitationValidationControl:
 def validation_citation_queryset(stage):
     queryset = Citation.objects.select_related("dataset")
     if stage == ValidationStage.L1:
-        return queryset.add_l1_ai_status().add_l1_progress()
-    return queryset.add_l2_ai_status().add_l2_progress()
+        return queryset.add_l1_ai_status()
+    return queryset.add_l2_ai_status()
 
 
 def CitationValidationSection(request, citation, stage):
@@ -324,6 +333,8 @@ class CitationValidationView(MustAccessReviewMixin, View):
             focus_target = "#citation-validation-ai-decision"
         elif control.validation:
             focus_target = "#citation-validation-human-decision"
+        elif control.ai_status == CitationAIStatus.AmbiguouslyIncluded:
+            focus_target = "#citation-validation-ai-decision"
         else:
             focus_target = "#citation-validation-manual-guidance"
         headers = {"HX-Refocus": focus_target}

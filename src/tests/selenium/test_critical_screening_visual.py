@@ -37,7 +37,9 @@ def fixed_snapshot_time(settings):
         yield
 
 
-def _create_screening_results(critical_status, *, disagrees=False):
+def _create_screening_results(
+    critical_status, *, disagrees=False, critical_confidence=0.92
+):
     review = ReviewFactory(
         title="Critical screening review",
         description="Deterministic visual test",
@@ -79,7 +81,7 @@ def _create_screening_results(critical_status, *, disagrees=False):
         question=l1_question,
         selected_option=l1_include,
         status=ScreeningResultStatus.COMPLETED,
-        confidence=0.84,
+        confidence=0.94,
         explanation="The abstract matches the review question.",
     )
     l2_result = L2ScreeningResultFactory(
@@ -87,13 +89,13 @@ def _create_screening_results(critical_status, *, disagrees=False):
         question=l2_question,
         selected_option=l2_include,
         status=ScreeningResultStatus.COMPLETED,
-        confidence=0.84,
+        confidence=0.94,
         explanation="The full text matches the review question.",
         evidence_sentences=[0],
     )
-    confidence = (
-        0.79 if critical_status == ScreeningResultStatus.COMPLETED else None
-    )
+    confidence = None
+    if critical_status == ScreeningResultStatus.COMPLETED:
+        confidence = critical_confidence
     L1CriticalScreeningResult.objects.create(
         initial_result=l1_result,
         status=critical_status,
@@ -118,6 +120,8 @@ def _capture_detail_panels(
     state,
     expected_text,
     expected_class=None,
+    *,
+    needs_human_review=False,
 ):
 
     for level in (1, 2):
@@ -153,6 +157,25 @@ def _capture_detail_panels(
             element=snapshot,
         )
         assert snapshot_path.is_file()
+        if needs_human_review:
+            summary = panel.find_element(By.CSS_SELECTOR, ".question-summary")
+            status = summary.find_element(
+                By.CSS_SELECTOR, "strong.text-danger"
+            )
+            assert status.text == "Needs human review"
+            assert save_screenshot(
+                driver,
+                snapshot_name=f"l{level}-sidebar-{state}",
+                element=summary,
+            ).is_file()
+            validation = driver.find_element(By.ID, "citation-validation")
+            assert "Needs human review" in validation.text
+            assert "Was AI correct?" not in validation.text
+            assert save_screenshot(
+                driver,
+                snapshot_name=f"l{level}-decision-summary-{state}",
+                element=validation,
+            ).is_file()
 
 
 def test_critical_agent_agrees_visual(
@@ -169,8 +192,28 @@ def test_critical_agent_agrees_visual(
         review,
         citation,
         "agrees",
-        "Critical agent agrees (confidence 79%)",
+        "Critical agent agrees (confidence 92%)",
         ".alert-success",
+    )
+
+
+def test_critical_agent_agrees_below_threshold_visual(
+    live_server, driver, admin_user, force_login, save_screenshot
+):
+    review, citation = _create_screening_results(
+        ScreeningResultStatus.COMPLETED, critical_confidence=0.86
+    )
+    force_login(admin_user)
+    _capture_detail_panels(
+        live_server,
+        driver,
+        save_screenshot,
+        review,
+        citation,
+        "agrees-below-threshold",
+        "The confidence is below the required threshold of 90%.",
+        ".alert-danger",
+        needs_human_review=True,
     )
 
 
@@ -178,7 +221,9 @@ def test_critical_agent_disagrees_visual(
     live_server, driver, admin_user, force_login, save_screenshot
 ):
     review, citation = _create_screening_results(
-        ScreeningResultStatus.COMPLETED, disagrees=True
+        ScreeningResultStatus.COMPLETED,
+        disagrees=True,
+        critical_confidence=0.79,
     )
     force_login(admin_user)
     _capture_detail_panels(

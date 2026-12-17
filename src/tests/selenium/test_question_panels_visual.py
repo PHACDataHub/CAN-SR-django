@@ -271,7 +271,7 @@ def test_citation_validation(
     locator = (By.ID, "citation-validation")
     control = driver.find_element(*locator)
     expected = {
-        "manual": "AI screening is not complete.",
+        "manual": "AI screening decision: Needs human review",
         "ai-in": "AI screening decision: Screen in",
         "ai-out": "AI screening decision: Screen out",
     }
@@ -304,9 +304,8 @@ def test_citation_validation(
     assert ("Human disagrees" in control.text) == disagrees
     assert bool(control.find_elements(By.TAG_NAME, "s")) == disagrees
     assert "Notes:" not in control.text
-    assert ("You can still run AI screening manually" in control.text) == (
-        baseline == "manual"
-    )
+    if baseline == "manual":
+        assert "Needs human review" in control.text
     assert (
         driver.find_element(
             By.CSS_SELECTOR, "#citation-screening-progress [role=progressbar]"
@@ -382,8 +381,6 @@ def test_citation_validation(
         )
     )
     cleared_focus = "citation-validation-ai-decision"
-    if baseline == "manual":
-        cleared_focus = "citation-validation-manual-guidance"
     wait.until(
         lambda browser: browser.switch_to.active_element.get_attribute("id")
         == cleared_focus
