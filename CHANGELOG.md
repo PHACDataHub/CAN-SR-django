@@ -5,6 +5,15 @@ skip the technical section; it records maintenance and development work.
 
 See our [user-facing-issues](https://github.com/PHACDataHub/CAN-SR-django/issues?q=is%3Aissue+state%3Aopen+label%3Auser-facing) for a list of open user-facing features and bugs that we're already aware of. 
 
+## [5.0.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v4.0.0...v5.0.0) (2026-12-17)
+
+
+### User-facing changes
+
+* add excel export to tabular dataset views ([#114](https://github.com/PHACDataHub/CAN-SR-django/issues/114)) ([32cd6af](https://github.com/PHACDataHub/CAN-SR-django/commit/32cd6af1265beee51be2bebc830c0ac9423ca315))
+* labeling ambiguous/low-confidence as screen-in ([#115](https://github.com/PHACDataHub/CAN-SR-django/issues/115)) ([6dbeb0b](https://github.com/PHACDataHub/CAN-SR-django/commit/6dbeb0b55d10de2c88a2d5353c9152ba62d33f46))
+* more tweaks ([#112](https://github.com/PHACDataHub/CAN-SR-django/issues/112)) ([3fc6660](https://github.com/PHACDataHub/CAN-SR-django/commit/3fc66602b0f78bc7d081fd2428db2aca110cfb34))
+
 ## [4.0.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v3.5.0...v4.0.0) (2026-12-08)
 
 
