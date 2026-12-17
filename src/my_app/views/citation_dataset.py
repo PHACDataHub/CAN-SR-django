@@ -9,6 +9,7 @@ import htpy as h
 from my_app.models import CitationDataset
 from my_app.router import route
 from my_app.tables.citation_table import CitationDatasetTableDef
+from my_app.tables.excel import ExcelTableExportMixin
 from my_app.tables.table_framework import TableComponent
 from my_app.views.tables.common import ReviewTableView
 from my_app.views.view_utils import MustAccessReviewMixin
@@ -89,6 +90,7 @@ class CitationDatasetDetailPage(BasePageTemplate):
                     sort_form=None,
                     request=self.request,
                     title=tdt("Dataset"),
+                    excel_export_url=self.context["excel_export_url"],
                 ),
             ],
             h.p(".mt-3")[
@@ -155,12 +157,22 @@ class CitationDatasetDetailView(ReviewTableView):
     table_def_class = CitationDatasetTableDef
     template_component = CitationDatasetDetailPage
 
+    def get_excel_export_url(self):
+        return reverse("citation_dataset_excel", args=[self.review.pk])
+
     def get_queryset(self):
         try:
             self.review.citation_dataset
         except CitationDataset.DoesNotExist:
             raise SuspiciousOperation(tdt("Dataset not found."))
         return super().get_queryset()
+
+
+@route("reviews/<int:review_id>/dataset/excel/", name="citation_dataset_excel")
+class CitationDatasetExcelView(
+    ExcelTableExportMixin, CitationDatasetDetailView
+):
+    filename = "dataset.xlsx"
 
 
 @route(

@@ -296,6 +296,9 @@ class TableView(ListView):
     def get_queryset(self):
         return self.table_def.get_queryset()
 
+    def get_excel_export_url(self):
+        return None
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         page = context["page_obj"]
@@ -303,6 +306,7 @@ class TableView(ListView):
         self.table_def.prepare_page(page.object_list)
         context.update(
             table_def=self.table_def,
+            excel_export_url=self.get_excel_export_url(),
             columns=self.table_def.enabled_columns,
             column_selection_form=self.table_def.column_selection_form,
             filter_forms=self.table_def.filter_forms,
@@ -322,6 +326,7 @@ class TableComponent(HtpyComponent):
         sort_form,
         request,
         title,
+        excel_export_url=None,
     ):
         self.page_obj = page_obj
         self.columns = columns
@@ -330,6 +335,7 @@ class TableComponent(HtpyComponent):
         self.sort_form = sort_form
         self.request = request
         self.title = title
+        self.excel_export_url = excel_export_url
 
     def render_column_selection(self):
         return h.fieldset[
@@ -429,6 +435,20 @@ class TableComponent(HtpyComponent):
             h.div(".col-auto")[following],
         ]
 
+    def render_excel_export(self):
+        if not self.excel_export_url or not any(
+            column.exportable for column in self.columns
+        ):
+            return None
+        params = self.request.GET.copy()
+        params.pop("page", None)
+        url = self.excel_export_url
+        if params:
+            url = f"{url}?{params.urlencode()}"
+        return h.a(".btn.btn-outline-secondary", href=url)[
+            tdt("Export to Excel")
+        ]
+
     def render(self):
         return h.div[
             h.form(method="get", action=self.request.path)[
@@ -443,8 +463,9 @@ class TableComponent(HtpyComponent):
                     ]
                 ],
                 self.render_sort_form(),
-                h.button(".btn.btn-primary.mb-3", type="submit")[
-                    tdt("Update")
+                h.div(".d-flex.gap-2.mb-3")[
+                    h.button(".btn.btn-primary", type="submit")[tdt("Update")],
+                    self.render_excel_export(),
                 ],
             ],
             self.render_table(),

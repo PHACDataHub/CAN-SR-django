@@ -42,6 +42,10 @@ def test_add_and_edit_citation(
     year_field = f"columns-{column.pk}-value"
 
     driver.get(dataset_url)
+    export = driver.find_element(By.LINK_TEXT, "Export to Excel")
+    assert export.get_attribute("href") == live_server.url + reverse(
+        "citation_dataset_excel", args=[dataset.review_id]
+    )
     assert save_screenshot(driver, "citation-dataset-table").is_file()
     driver.find_element(By.LINK_TEXT, "Manually add citation").click()
     add_url = driver.current_url
