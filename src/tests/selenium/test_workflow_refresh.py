@@ -403,6 +403,12 @@ def test_pdf_evidence_updates_without_replacing_canvas(
             const {metadataUrl} = document.getElementById('l2-citation-data').dataset;
             window.metadataFetches = 0;
             window.updatedEvidence = false;
+            window.settledRefreshes = 0;
+            document.body.addEventListener('htmx:afterSettle', (event) => {
+                if (event.detail.elt?.id === 'workflow-detail-component') {
+                    window.settledRefreshes += 1;
+                }
+            });
             const originalFetch = window.fetch;
             window.fetch = async (url, ...args) => {
                 if (url !== metadataUrl) return originalFetch(url, ...args);
@@ -462,12 +468,17 @@ def test_pdf_evidence_updates_without_replacing_canvas(
         )
         click_refresh(driver)
         WebDriverWait(driver, 5).until(
-            lambda browser: browser.find_element(
-                By.ID, "refresh-button"
-            ).is_enabled()
+            lambda browser: browser.execute_script(
+                "return window.settledRefreshes"
+            )
+            == 2
         )
         assert driver.execute_script("return window.metadataFetches") == 2
-        driver.find_element(By.CSS_SELECTOR, ".question-panel summary").click()
+        summary = driver.find_element(
+            By.CSS_SELECTOR, ".question-panel summary"
+        )
+        scroll_into_view(driver, summary)
+        summary.click()
         chip = driver.find_element(By.CSS_SELECTOR, ".evidence-chip")
         assert chip.text == "#0"
         assert chip.accessible_name == "Sentence 0"
