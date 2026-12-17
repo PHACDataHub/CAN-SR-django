@@ -4,7 +4,6 @@ from django.urls import reverse
 
 import pytest
 from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import Select
 
 from my_app.model_factories import (
     CitationDatasetFactory,
@@ -104,20 +103,18 @@ def test_parameter_processing_filter_visual(
     path = reverse(
         "parameter_extraction_citations_list", args=[dataset.review_id]
     )
-    driver.get(f"{live_server.url}{path}")
-    driver.find_element(
-        By.CSS_SELECTOR, "details:has(#screening-filters) summary"
-    ).click()
-    Select(driver.find_element(By.NAME, "processing")).select_by_value(
-        "partially_processed"
-    )
-    driver.find_element(By.CSS_SELECTOR, "#screening-filters button").click()
+    query = urlencode({"processing": "partially_processed"})
+    driver.get(f"{live_server.url}{path}?{query}")
 
     assert driver.find_element(
         By.ID, f"parameter-extraction-row-{partial.pk}"
     ).is_displayed()
     assert not driver.find_elements(
         By.ID, f"parameter-extraction-row-{unprocessed.pk}"
+    )
+    assert (
+        driver.find_element(By.NAME, "processing").get_property("value")
+        == "partially_processed"
     )
     assert save_screenshot(
         driver,
