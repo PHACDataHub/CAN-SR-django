@@ -58,9 +58,13 @@ class CitationValidationControl:
 
     @cached_property
     def validation(self):
-        return self.citation.validations.filter(
-            stage=self.stage, decision__isnull=False
-        ).first()
+        return (
+            self.citation.validations.filter(
+                stage=self.stage, decision__isnull=False
+            )
+            .select_related("user")
+            .first()
+        )
 
     @cached_property
     def ai_status(self):
@@ -200,8 +204,11 @@ class CitationValidationControl:
                     " ",
                     h.strong[validation.get_decision_display()],
                 ],
-                h.time(".text-body-secondary", datetime=timestamp.isoformat())[
-                    formats.date_format(timestamp, "DATETIME_FORMAT")
+                h.span(".text-body-secondary")[
+                    h.time(datetime=timestamp.isoformat())[
+                        formats.date_format(timestamp, "DATETIME_FORMAT")
+                    ],
+                    f" ({validation.user.pretty_name})",
                 ],
                 h.button(
                     ".btn.btn-outline-secondary.btn-sm",

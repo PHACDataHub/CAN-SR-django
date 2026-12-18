@@ -31,6 +31,11 @@ class User(AbstractUser):
     objects = GroupPrefetcherManager()
 
     @cached_property
+    def pretty_name(self):
+        # todo: replace with AAD name later
+        return self.username
+
+    @cached_property
     def _all_groups(self):
         return list(self.groups.all())
 
