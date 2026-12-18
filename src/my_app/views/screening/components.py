@@ -150,6 +150,7 @@ def WorkflowProgressPanel(
     overall_status_counts=None,
     statistics_url=None,
     phase_progress=None,
+    threshold_preview_url=None,
 ):
     status_table = None
     if overall_status_counts is not None:
@@ -170,6 +171,18 @@ def WorkflowProgressPanel(
             hx_disabled_elt="this",
         )[tdt("Detailed statistics")]
 
+    threshold_preview_link = None
+    if threshold_preview_url is not None:
+        threshold_preview_link = h.a(
+            ".btn.btn-outline-primary.mt-3", href=threshold_preview_url
+        )[tdt("Workload reduction")]
+
+    actions = None
+    if statistics_button is not None or threshold_preview_link is not None:
+        actions = h.div(".d-flex.flex-wrap.gap-2")[
+            statistics_button, threshold_preview_link
+        ]
+
     return h.section(
         id=panel_id,
         class_="border rounded p-3 bg-body-tertiary screening-progress-panel",
@@ -186,7 +199,7 @@ def WorkflowProgressPanel(
             ]
         ],
         status_table,
-        statistics_button,
+        actions,
     ]
 
 
