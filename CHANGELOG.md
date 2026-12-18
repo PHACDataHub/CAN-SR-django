@@ -5,6 +5,20 @@ skip the technical section; it records maintenance and development work.
 
 See our [user-facing-issues](https://github.com/PHACDataHub/CAN-SR-django/issues?q=is%3Aissue+state%3Aopen+label%3Auser-facing) for a list of open user-facing features and bugs that we're already aware of. 
 
+## [6.0.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v5.0.0...v6.0.0) (2026-12-18)
+
+
+### User-facing changes
+
+* show name of user who validated screening status ([#122](https://github.com/PHACDataHub/CAN-SR-django/issues/122)) ([c2b5c47](https://github.com/PHACDataHub/CAN-SR-django/commit/c2b5c4792b86606bcba19ab17bc8d907be81f990))
+* workload reduction page ([#120](https://github.com/PHACDataHub/CAN-SR-django/issues/120)) ([172a342](https://github.com/PHACDataHub/CAN-SR-django/commit/172a3426b5ebb140f4099d1aee56d9f6e59a88b5))
+
+
+### Tech-only changes
+
+* fix flaky tests ([#118](https://github.com/PHACDataHub/CAN-SR-django/issues/118)) ([c7805c4](https://github.com/PHACDataHub/CAN-SR-django/commit/c7805c42750b2c84b68ee47572e928fd700848b3))
+* port selenium tests (duplicate, not replace) to playwright ([#119](https://github.com/PHACDataHub/CAN-SR-django/issues/119)) ([89e6165](https://github.com/PHACDataHub/CAN-SR-django/commit/89e6165f7078c9f34ab724d9723750019ddf0184))
+
 ## [5.0.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v4.0.0...v5.0.0) (2026-12-17)
 
 
