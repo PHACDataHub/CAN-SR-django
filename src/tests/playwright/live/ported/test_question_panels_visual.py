@@ -207,7 +207,7 @@ def test_enter_human_answer_before_ai(
         assert save_screenshot(
             driver,
             snapshot_name=f"{stage}-disagreement-with-human-answer",
-            element=driver.find_element(By.ID, "citation-validation"),
+            element=driver.page.locator("#citation-validation"),
         ).is_file()
     panel = driver.find_element(By.ID, panel_id)
     edit_button = panel.find_element(

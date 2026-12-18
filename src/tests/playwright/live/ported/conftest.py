@@ -1,6 +1,6 @@
 import pytest
 
-from tests.playwright.browser_actions import Browser
+from tests.playwright.browser_actions import Browser, Element
 
 
 @pytest.fixture
@@ -18,6 +18,8 @@ def save_screenshot(save_screenshot):
                 "window.scrollTo({top: 0, behavior: 'instant'})"
             )
             return save_screenshot(snapshot_name)
-        return save_screenshot(snapshot_name, element=element.handle)
+        if isinstance(element, Element):
+            element = element.handle
+        return save_screenshot(snapshot_name, element=element)
 
     return save

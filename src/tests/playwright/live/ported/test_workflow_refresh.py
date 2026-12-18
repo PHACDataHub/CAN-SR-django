@@ -80,7 +80,7 @@ def test_list_refresh_keeps_applied_filters_until_submit(
         "(current, original) => current === original", original_autocomplete
     )
 
-    autocomplete.locator("[data-autocomplete-input]").click()
+    autocomplete.get_by_role("combobox").click()
     page.get_by_role("option", name=re.compile("Not-validated")).click()
     expect(
         filters.locator('input[name="review"][value="unanswered"]')

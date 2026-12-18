@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.urls import reverse
 
 import pytest
+from playwright.sync_api import expect
 
 from my_app.model_factories import (
     CitationFactory,
@@ -137,30 +138,30 @@ def test_delete_pdf_ui_and_download_again(
     assert save_screenshot(
         driver, f"{stage}-delete-pdf-confirmation"
     ).is_file()
-    wait.until(ec.element_to_be_clickable(CONFIRM)).click()
+    page = driver.page
+    with page.expect_event(
+        "framenavigated", predicate=lambda frame: frame == page.main_frame
+    ):
+        page.locator(CONFIRM[1]).click()
 
-    download = wait.until(ec.element_to_be_clickable(download_button))
-    assert download.text == "Auto-download PDF"
-    assert not driver.find_elements(*delete_button)
-    assert (
+    download = page.locator(download_button[1])
+    expect(download).to_have_text("Auto-download PDF")
+    expect(page.locator(delete_button[1])).to_have_count(0)
+    expect(page.locator("#citation-pdf-status")).to_contain_text(
         "Upload a PDF"
-        in driver.find_element(By.ID, "citation-pdf-status").text
     )
     assert save_screenshot(
         driver,
         f"{stage}-pdf-deleted",
-        element=download.find_element(By.XPATH, "./ancestor::section[1]"),
+        element=download.locator("xpath=./ancestor::section[1]"),
     ).is_file()
     citation.refresh_from_db()
     assert citation.document_id is None
 
     with patch.object(QueueDoiPdfService, "enqueue"):
         download.click()
-        wait.until(
-            lambda browser: "PDF download in progress"
-            in browser.find_element(
-                By.ID, f"doi-pdf-download-control-{citation.pk}"
-            ).text
-        )
+        expect(
+            page.locator(f"#doi-pdf-download-control-{citation.pk}")
+        ).to_contain_text("PDF download in progress")
     request.refresh_from_db()
     assert request.status == request.Status.PENDING

@@ -4,6 +4,7 @@ from unittest.mock import patch
 from django.urls import reverse
 
 import pytest
+from playwright.sync_api import expect
 
 from my_app.model_factories import (
     CitationFactory,
@@ -51,16 +52,11 @@ def capture_error(driver, modal, save_screenshot, name, error_text):
 
 
 def capture_success(driver, save_screenshot, name, message):
-    wait = WebDriverWait(driver, 10)
-    alert = wait.until(
-        EC.visibility_of_element_located(
-            (By.CSS_SELECTOR, "#message-bar .alert-success")
-        )
+    alert = driver.page.locator("#message-bar .alert-success").filter(
+        has_text=message
     )
-    assert message in alert.text
-    wait.until(
-        EC.invisibility_of_element_located((By.CSS_SELECTOR, ".modal-visible"))
-    )
+    expect(alert).to_be_visible()
+    expect(driver.page.locator(".modal-visible")).to_have_count(0)
     assert save_screenshot(driver, f"{name}-success").is_file()
 
 
