@@ -162,7 +162,7 @@ AZURE_STORAGE_MEDIA_CONTAINER=<storage-account-container-name>
 
 ## Live browser tests
 
-Browser tests live in `src/tests/selenium/` and are excluded from normal pytest runs.
+Selenium tests live in `src/tests/selenium/` and are excluded from normal pytest runs.
 They use Chrome in headless mode and a live Django server. Install the optional
 dependency and have Chrome available, then run from the repository root:
 
@@ -204,6 +204,51 @@ same artifact-only behavior applies to Dependabot pull requests.
 When authoring selenium tests, make sure not to import selenium at the top level, this will break environments that don't support selenium, like the regular CI jobs. 
 
 Selenium tests take screenshots. Some are compared against baseline images to detect visual regressions, others aren't compared at all and are just generated for convenience (e.g. for manual inspection), these go into `<repo-root>/test-results/visual/snapshots/`
+
+### Playwright
+
+Run the opt-in Playwright suite from the repository root after configuring the
+usual Django test environment.
+
+```bash
+./venv/bin/python -m pip install -r requirements_playwright.txt
+./venv/bin/python -m playwright install --only-shell chromium
+cd src
+../venv/bin/python -m pytest -m playwright tests/playwright/
+```
+
+Each test gets a fresh browser context. Screenshots for manual inspection go
+directly into `test-results/playwright/`. Filenames use
+`[component][case][variant][state].png`, with the variant included for
+parametrized tests. For example,
+`[detail-modals][answer-to-citation-nested-modal][l1][child-modal].png`.
+Search for a tag such as `[detail-modals]` or `[download-failed]`, or sort
+the directory by date modified. Reruns overwrite the matching PNGs.
+Use `save_screenshot("state", element=locator)` to capture a component such
+as a question panel, progress row, or pagination control. Omitting the
+locator captures the current viewport.
+
+The local Django server handles one request at a time on the same database
+connection as pytest's `db` fixture. Browser requests can see uncommitted ORM
+setup, participate in nested `transaction.atomic()` savepoints, and have their
+writes rolled back at test teardown. Polling is disabled by default. Wait for
+the browser's response or the resulting UI update before issuing ORM queries.
+Tests in `tests/playwright/live/` use Django's threaded live server and
+committed data, with pytest flushing the database between tests. Use that
+fixture for overlapping requests or a real commit, such as when testing an
+`on_commit()` callback. The polling tests enable polling explicitly.
+
+The scenarios in `tests/playwright/live/ported/` use a Playwright-backed
+browser helper to retain the Selenium scenarios' assertions and capture
+points. New tests can use Playwright's `page` and locators directly.
+
+CI runs Playwright against PostgreSQL in a separate job and uploads
+`playwright-snapshots`. Visual comparisons with a mismatch produce a
+`playwright-visual-regression-diffs` artifact containing the expected,
+actual, and highlighted diff images. Eligible pull requests get a separate
+Playwright comment based on that artifact, including when pytest marks the
+renderer-sensitive login comparison as an expected failure. The existing
+`VISUAL_REGRESSION_TOKEN` also enables inline Playwright diffs.
 
 ## Calculating code coverage 
 

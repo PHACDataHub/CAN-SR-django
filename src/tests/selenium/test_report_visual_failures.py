@@ -1,4 +1,5 @@
 from pathlib import Path
+from runpy import run_path
 
 from tests.selenium import report_visual_failures as report
 
@@ -26,7 +27,7 @@ def _failures(tmp_path, count):
     return failures
 
 
-def test_updates_existing_visual_comment_with_at_most_five_diffs(
+def test_refreshes_visual_comment_with_at_most_five_diffs(
     monkeypatch, tmp_path
 ):
     _set_ci_environment(monkeypatch)
@@ -66,7 +67,7 @@ def test_updates_existing_visual_comment_with_at_most_five_diffs(
 
     assert len(calls) == 1
     args, kwargs = calls[0]
-    assert kwargs["edit_last"] is True
+    assert not kwargs
     assert len(args[4]) == 5
     assert "6 screenshots failed" in args[3]
     assert args[3].count("![Visual diff") == 5
@@ -148,7 +149,7 @@ def test_creates_visual_comment_with_inline_diff(monkeypatch, tmp_path):
 
     assert len(calls) == 1
     args, kwargs = calls[0]
-    assert kwargs["edit_last"] is False
+    assert not kwargs
     assert args[4] == [failures[0] / "diff.png"]
 
 
@@ -201,13 +202,12 @@ def test_gh_comment_command_attaches_images(monkeypatch, tmp_path):
         "bot-token",
         f"{report.MARKER}\n![diff]({image})\n",
         attachments=[image],
-        edit_last=True,
     )
 
     token, args, body = recorded[0]
     assert token == "bot-token"
     assert args[:4] == ("pr", "comment", "17", "--repo")
-    assert "--edit-last" in args
+    assert "--edit-last" not in args
     assert args[args.index("--attach") + 1] == str(image)
     assert report.MARKER in body
 
@@ -230,6 +230,11 @@ def test_removes_older_visual_comments_after_bot_change(monkeypatch):
             {
                 "id": 12,
                 "body": report.MARKER,
+                "user": {"login": "visual-bot"},
+            },
+            {
+                "id": 13,
+                "body": "<!-- playwright-visual-regression-results -->",
                 "user": {"login": "visual-bot"},
             },
         ],
@@ -263,6 +268,25 @@ def test_removes_older_visual_comments_after_bot_change(monkeypatch):
             ),
         ),
     ]
+
+
+def test_playwright_report_uses_separate_marker_and_artifact(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("VISUAL_REGRESSION_SUITE", "playwright")
+    playwright_report = run_path(report.__file__)
+    assert playwright_report["RESULT_DIR"].name == "playwright-diffs"
+    assert playwright_report["MARKER"] != report.MARKER
+    failure = tmp_path / "login-page"
+    failure.mkdir()
+    (failure / "actual.png").touch()
+    failures = playwright_report["failed_screenshots"](tmp_path)
+    body = playwright_report["comment_body"](
+        failures, "artifact-url", "run-url"
+    )
+    assert failures == [failure]
+    assert "[Playwright run]" in body
+    assert "`playwright-visual-regression-diffs`" in body
 
 
 def raise_unexpected_comment():
