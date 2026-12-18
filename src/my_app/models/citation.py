@@ -26,6 +26,19 @@ from .screening_results import (
 )
 
 
+def _question_threshold_expression(overrides, fallback):
+    if not overrides:
+        return fallback
+    return models.Case(
+        *(
+            models.When(question_id=question_id, then=Value(value))
+            for question_id, value in overrides.items()
+        ),
+        default=fallback,
+        output_field=models.FloatField(),
+    )
+
+
 class CitationAIStatus(models.TextChoices):
     NotScreenedYet = ("not_screened_yet", tdt("Not screened yet"))
     AutoExcluded = ("auto_excluded", tdt("Auto excluded"))
@@ -229,31 +242,54 @@ class CitationQuerySet(models.QuerySet):
         )
 
     def _annotate_stage_ai_status(
-        self, question_model, result_model, field_name
+        self,
+        question_model,
+        result_model,
+        field_name,
+        *,
+        review_threshold=None,
+        question_thresholds=None,
+        critical_thresholds=None,
     ):
         active_questions = question_model.objects.filter(
             review_id=OuterRef("dataset__review_id"),
             deletion_time__isnull=True,
             disable_screening=False,
         )
+        review_default = F("question__review__confidence")
+        if review_threshold is not None:
+            review_default = Value(review_threshold)
+        # A question override of None uses the review threshold.
+        question_default = _question_threshold_expression(
+            question_thresholds, F("question__confidence")
+        )
         threshold = Coalesce(
-            F("question__confidence"),
-            F("question__review__confidence"),
+            question_default,
+            review_default,
             Value(DEFAULT_CONFIDENCE),
+            output_field=models.FloatField(),
+        )
+        critical_threshold = _question_threshold_expression(
+            critical_thresholds, threshold
         )
         results = result_model.objects.filter(
             citation_id=OuterRef("pk"),
             question__review_id=F("citation__dataset__review_id"),
             question__deletion_time__isnull=True,
             question__disable_screening=False,
-        ).alias(confidence_threshold=threshold)
+        ).alias(
+            confidence_threshold=threshold,
+            critical_confidence_threshold=critical_threshold,
+        )
         confident_results = results.filter(
             status=ScreeningResultStatus.COMPLETED,
             confidence__gte=F("confidence_threshold"),
             selected_option__deletion_time__isnull=True,
             selected_option__question_id=F("question_id"),
             critical_result__status=ScreeningResultStatus.COMPLETED,
-            critical_result__confidence__gte=F("confidence_threshold"),
+            critical_result__confidence__gte=F(
+                "critical_confidence_threshold"
+            ),
             critical_result__selected_option__isnull=True,
         )
         auto_excluded = confident_results.filter(
@@ -280,7 +316,7 @@ class CitationQuerySet(models.QuerySet):
             selected_option__question_id=F("question_id"),
             selected_option__screening_action=ScreeningActions.ScreenIn,
             critical_result__status=ScreeningResultStatus.COMPLETED,
-            critical_result__confidence__gte=threshold,
+            critical_result__confidence__gte=critical_threshold,
             critical_result__selected_option__isnull=True,
         )
         questions_without_confident_inclusion = active_questions.filter(
@@ -312,14 +348,36 @@ class CitationQuerySet(models.QuerySet):
             }
         )
 
-    def add_l1_ai_status(self):
+    def add_l1_ai_status(
+        self,
+        *,
+        review_threshold=None,
+        question_thresholds=None,
+        critical_thresholds=None,
+    ):
         return self._annotate_stage_ai_status(
-            L1ScreeningQuestion, L1ScreeningResult, "l1_ai_status"
+            L1ScreeningQuestion,
+            L1ScreeningResult,
+            "l1_ai_status",
+            review_threshold=review_threshold,
+            question_thresholds=question_thresholds,
+            critical_thresholds=critical_thresholds,
         )
 
-    def add_l2_ai_status(self):
+    def add_l2_ai_status(
+        self,
+        *,
+        review_threshold=None,
+        question_thresholds=None,
+        critical_thresholds=None,
+    ):
         return self._annotate_stage_ai_status(
-            L2ScreeningQuestion, L2ScreeningResult, "l2_ai_status"
+            L2ScreeningQuestion,
+            L2ScreeningResult,
+            "l2_ai_status",
+            review_threshold=review_threshold,
+            question_thresholds=question_thresholds,
+            critical_thresholds=critical_thresholds,
         )
 
 

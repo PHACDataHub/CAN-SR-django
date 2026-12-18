@@ -31,6 +31,7 @@ from phac_aspc.vanilla import group_by
 from my_app.models import (
     AIValidation,
     Citation,
+    CitationAIStatus,
     CitationHumanStatus,
     CitationStatus,
     CitationValidation,
@@ -88,19 +89,21 @@ class ScreeningMetric:
     observations: int = 0
     missing: int = 0
 
-    def add_observation(self, exact_agreement, human_include, ai_include):
-        self.observations += 1
+    def add_observation(
+        self, exact_agreement, human_include, ai_include, *, count=1
+    ):
+        self.observations += count
         if exact_agreement:
-            self.exact_agreements += 1
+            self.exact_agreements += count
 
         if ai_include and human_include:
-            self.true_positives += 1
+            self.true_positives += count
         elif ai_include and not human_include:
-            self.false_negatives += 1
+            self.false_negatives += count
         elif not ai_include and human_include:
-            self.false_positives += 1
+            self.false_positives += count
         elif not ai_include and not human_include:
-            self.true_negatives += 1
+            self.true_negatives += count
         else:
             raise ValueError("this is logically impossible")
 
@@ -161,6 +164,41 @@ def get_citation_validation_metrics(citations, stage):
         )
     metric.missing = citations.count() - metric.observations
     return metric
+
+
+def get_ai_status_preview_metrics(citations, stage, **threshold_overrides):
+    status_field = f"{stage}_ai_status"
+    annotated = getattr(citations, f"add_{status_field}")(
+        **threshold_overrides
+    )
+    annotated = getattr(annotated, f"add_{stage}_human_status")()
+    groups = (
+        annotated.order_by()
+        .values_list(status_field, f"{stage}_human_status")
+        .annotate(count=Count("pk"))
+    )
+    decisions = {
+        CitationAIStatus.ConfidentlyIncluded: ValidationDecision.In,
+        CitationAIStatus.AutoExcluded: ValidationDecision.Out,
+    }
+    metric = ScreeningMetric()
+    status_counts = dict.fromkeys(CitationAIStatus.values, 0)
+    for status, human_decision, count in groups:
+        status_counts[status] += count
+        ai_decision = decisions.get(status)
+        if (
+            ai_decision is None
+            or human_decision == CitationHumanStatus.Unanswered
+        ):
+            metric.missing += count
+        else:
+            metric.add_observation(
+                ai_decision == human_decision,
+                human_decision == ValidationDecision.In,
+                ai_decision == ValidationDecision.In,
+                count=count,
+            )
+    return status_counts, metric
 
 
 def get_screening_answer_metrics(

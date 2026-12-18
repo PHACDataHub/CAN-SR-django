@@ -197,6 +197,9 @@ class L1ScreeningComponent:
             overall_status_counts=get_overall_screening_status_counts(
                 self.citation_rows, "l1"
             ),
+            threshold_preview_url=reverse(
+                "l1_threshold_preview", args=[self.review.pk]
+            ),
             statistics_url=reverse(
                 "l1_screening_statistics", args=[self.review.id]
             ),
