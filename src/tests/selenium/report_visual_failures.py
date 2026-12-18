@@ -6,8 +6,17 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-MARKER = "<!-- visual-regression-results -->"
-RESULT_DIR = Path(__file__).resolve().parents[3] / "test-results" / "visual"
+RESULT_ROOT = Path(__file__).resolve().parents[3] / "test-results"
+if os.environ.get("VISUAL_REGRESSION_SUITE") == "playwright":
+    MARKER = "<!-- playwright-visual-regression-results -->"
+    RESULT_DIR = RESULT_ROOT / "playwright-diffs"
+    SUITE = "Playwright"
+    ARTIFACT = "playwright-visual-regression-diffs"
+else:
+    MARKER = "<!-- visual-regression-results -->"
+    RESULT_DIR = RESULT_ROOT / "visual"
+    SUITE = "Selenium"
+    ARTIFACT = "visual-regression-diffs"
 MAX_INLINE = 5
 MAX_PREVIEW_FAILURES = 8
 
@@ -26,9 +35,9 @@ def comment_body(failures, artifact_url, run_url, inline_diffs=()):
         MARKER,
         "## Visual regression results",
         f"**{count} screenshot{'s' if count != 1 else ''} failed** in "
-        f"the [Selenium run]({run_url}).",
+        f"the [{SUITE} run]({run_url}).",
         f"[Download the complete visual-test output]({artifact_url}) "
-        "from the `visual-regression-diffs` Actions artifact.",
+        f"from the `{ARTIFACT}` Actions artifact.",
     ]
     if count > MAX_PREVIEW_FAILURES:
         lines.append(
@@ -87,15 +96,11 @@ def bot_login(token, is_attachment_token):
     return json.loads(gh(token, "api", "user"))["login"]
 
 
-def write_comment(
-    repo, pr_number, token, body, attachments=(), edit_last=False
-):
+def write_comment(repo, pr_number, token, body, attachments=()):
     with tempfile.NamedTemporaryFile(mode="w", suffix=".md") as body_file:
         body_file.write(body)
         body_file.flush()
         args = ["pr", "comment", str(pr_number), "--repo", repo]
-        if edit_last:
-            args.append("--edit-last")
         args.extend(["--body-file", body_file.name])
         for path in attachments:
             args.extend(["--attach", str(path)])
@@ -131,6 +136,8 @@ def remove_duplicate_comments(repo, pr_number, token, login, action_token):
         if MARKER in item.get("body", "")
     ]
     owned = [item for item in marked if item["user"]["login"] == login]
+    if not owned:
+        return
     if not owned:
         return
     keep_id = max(item["id"] for item in owned)
@@ -189,15 +196,8 @@ def main():
             "VISUAL_REGRESSION_TOKEN is unset; linking the artifact instead of inline images."
         )
 
-    latest_owned_id = max(
-        (
-            item["id"]
-            for item in all_comments
-            if item["user"]["login"] == login
-        ),
-        default=None,
-    )
-    if attachments and (previous is None or previous["id"] == latest_owned_id):
+    if attachments:
+        # A second browser job can post while this one is uploading images.
         body = comment_body(failures, artifact_url, run_url, attachments)
         try:
             write_comment(
@@ -206,7 +206,6 @@ def main():
                 token,
                 body,
                 attachments,
-                edit_last=previous is not None,
             )
         except subprocess.CalledProcessError as error:
             print(f"Image attachment failed: {error.stderr.strip()}")

@@ -33,3 +33,5 @@ coverage.xml
 compose.override.yaml
 ignore-me/
 /test-results/visual/
+/test-results/playwright/
+/test-results/playwright-diffs/
