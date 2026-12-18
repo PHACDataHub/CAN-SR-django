@@ -4,6 +4,7 @@ from unittest.mock import patch
 from django.urls import reverse
 
 import pytest
+from playwright.sync_api import expect
 
 from my_app.models import (
     L1ScreeningResult,
@@ -185,6 +186,10 @@ def test_enter_human_answer_before_ai(
     assert save_screenshot(
         driver, snapshot_name=f"{stage}-manual-answer-form-{suffix}"
     ).is_file()
+    page = driver.page
+    validation = page.locator("#citation-validation")
+    if with_ai and stage != "parameters":
+        previous_validation = validation.element_handle()
     modal.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
     panel_id = f"{stage}-question-panel-{data.citation.pk}-{data.question.pk}"
     WebDriverWait(driver, 10).until(
@@ -199,15 +204,23 @@ def test_enter_human_answer_before_ai(
         )
     )
     if with_ai and stage != "parameters":
-        WebDriverWait(driver, 10).until(
-            ec.text_to_be_present_in_element(
-                (By.ID, "citation-validation"), "Human disagrees"
-            )
+        # Saving the answer triggers a separate HTMX request for this panel.
+        page.wait_for_function(
+            """
+            (previous) => {
+                const current = document.getElementById(previous.id);
+                return !previous.isConnected && current
+                    && !current.classList.contains('htmx-settling');
+            }
+            """,
+            arg=previous_validation,
+            timeout=10000,
         )
+        expect(validation).to_contain_text("Human disagrees")
         assert save_screenshot(
             driver,
             snapshot_name=f"{stage}-disagreement-with-human-answer",
-            element=driver.page.locator("#citation-validation"),
+            element=validation,
         ).is_file()
     panel = driver.find_element(By.ID, panel_id)
     edit_button = panel.find_element(
