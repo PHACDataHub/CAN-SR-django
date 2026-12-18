@@ -5,6 +5,7 @@ import pytest
 from my_app.constants import DEFAULT_CONFIDENCE
 from my_app.model_factories import (
     CitationFactory,
+    CitationValidationFactory,
     L1ScreeningQuestionFactory,
     L1ScreeningQuestionOptionFactory,
     L1ScreeningResultFactory,
@@ -20,6 +21,7 @@ from my_app.models import (
     ScreeningActions,
     ScreeningResultStatus,
 )
+from my_app.queries import get_ai_status_preview_metrics
 
 pytestmark = pytest.mark.backend
 
@@ -364,3 +366,69 @@ def test_annotation_is_opt_in_chainable_and_stage_specific(layer):
         else "l1_ai_status"
     )
     assert getattr(both, other_field) == CitationAIStatus.NotScreenedYet
+
+
+@pytest.mark.parametrize(
+    "action, expected",
+    [
+        (ScreeningActions.ScreenIn, CitationAIStatus.ConfidentlyIncluded),
+        (ScreeningActions.ScreenOut, CitationAIStatus.AutoExcluded),
+    ],
+)
+def test_preview_applies_distinct_question_and_critical_thresholds(
+    layer, action, expected
+):
+    citation = CitationFactory(dataset__review__confidence=0.95)
+    first = layer.question_factory(
+        review=citation.dataset.review, confidence=0.95
+    )
+    second = layer.question_factory(review=citation.dataset.review)
+    third = layer.question_factory(review=citation.dataset.review)
+    make_result(
+        layer,
+        citation,
+        first,
+        action=action,
+        confidence=0.75,
+        critical_confidence=0.60,
+    )
+    make_result(layer, citation, second, confidence=0.85)
+    make_result(layer, citation, third, confidence=0.65)
+
+    annotate = getattr(Citation.objects, layer.annotation_method)
+    overrides = dict(
+        review_threshold=0.65,
+        question_thresholds={first.pk: 0.75, second.pk: 0.85},
+    )
+    without_critical_override = annotate(**overrides).get(pk=citation.pk)
+    preview = annotate(**overrides, critical_thresholds={first.pk: 0.60}).get(
+        pk=citation.pk
+    )
+
+    assert getattr(without_critical_override, layer.annotation_field) == (
+        CitationAIStatus.AmbiguouslyIncluded
+    )
+    assert getattr(preview, layer.annotation_field) == expected
+    assert get_status(layer, citation) == CitationAIStatus.AmbiguouslyIncluded
+
+
+def test_preview_aggregates_ai_status_and_current_human_decision(layer):
+    citation = CitationFactory()
+    question = layer.question_factory(review=citation.dataset.review)
+    make_result(layer, citation, question, confidence=0.8)
+    stage = layer.annotation_field[:2]
+    CitationValidationFactory(
+        citation=citation, stage=stage, decision="in", ai_decision=None
+    )
+
+    counts, metric = get_ai_status_preview_metrics(
+        Citation.objects.filter(pk=citation.pk),
+        stage,
+        question_thresholds={question.pk: 0.8},
+    )
+
+    assert counts[CitationAIStatus.ConfidentlyIncluded] == 1
+    assert metric.observations == 1
+    assert metric.exact_agreements == 1
+    question.refresh_from_db()
+    assert question.confidence is None
