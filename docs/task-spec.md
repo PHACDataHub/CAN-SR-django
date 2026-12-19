@@ -6,17 +6,14 @@ This is a description of the business/workflow logic, focused on background task
 
 These aren't background tasks in the technical sense, but a vague process that cashes out to running one or many background tasks. Some have dependencies, some can queue the next process automatically. 
 
-### Download Shallow Data
-- hypothetical at this point, not implemented yet
-- scope: review 
-    - note: not citation scoped, run once for the entire review
-- dependencies: none
-- notes:
-    - queries up to 3 distinct APIs (pubmed, europePMC, scopus), maybe with retries (small, constant upper-bound number of requests)
-    - populates Dataset, Citations, Columns records from the response
-- what can run next automatically?
-    - not recommended to run more processes automatically until some manual review/tweaking of imported data
-
+### Import citations from data providers
+- scope: one search request for a review's citation dataset
+- entrypoint (queue): `src/my_app/services/citation_import.py::enqueue_citation_import`
+- worker configuration: set `SCOPUS_API_KEY` for Scopus and `SCOPUS_INST_TOKEN` if required by the institution. `NCBI_API_KEY` is optional for PubMed.
+- after the request commits, one task searches the selected providers and records hit and fetched counts per provider
+- all provider searches must succeed before staging. Failed searches leave a failed request with provider progress and an error
+- the task stages normalized results, removes confident DOI/PMID duplicates against the batch and destination dataset, and records removal counts before marking the request ready
+- possible matches can be read from staged results and the destination dataset. A ready request awaits user decisions before citations can enter screening
 
 ### DOI Recovery
 - hypothetical at this point, not implemented yet
