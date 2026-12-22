@@ -5,6 +5,13 @@ skip the technical section; it records maintenance and development work.
 
 See our [user-facing-issues](https://github.com/PHACDataHub/CAN-SR-django/issues?q=is%3Aissue+state%3Aopen+label%3Auser-facing) for a list of open user-facing features and bugs that we're already aware of. 
 
+## [7.0.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v6.0.0...v7.0.0) (2026-12-22)
+
+
+### User-facing changes
+
+* de-duplication and (partial) data-provider API ingestion ([#123](https://github.com/PHACDataHub/CAN-SR-django/issues/123)) ([f033efc](https://github.com/PHACDataHub/CAN-SR-django/commit/f033efcdfb54d422a4cc0ec59ad2d81c43507fc8))
+
 ## [6.0.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v5.0.0...v6.0.0) (2026-12-18)
 
 
