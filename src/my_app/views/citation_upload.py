@@ -15,8 +15,8 @@ from proj.htpy.util import static_no_cache
 
 from my_app.models import CitationDataset
 from my_app.router import route
+from my_app.services.file_citation_import import stage_file_import
 from my_app.services.upload_citation_dataset_service import (
-    import_citation_dataset,
     parse_citation_dataset_source,
 )
 from my_app.views.view_utils import MustAccessReviewMixin
@@ -28,7 +28,7 @@ from shortcuts import (
     HttpResponseRedirect,
 )
 from shortcuts import breadcrumbs as bc
-from shortcuts import messages, reverse, tdt
+from shortcuts import reverse, tdt
 
 
 class CitationUploadForm(StandardFormMixin):
@@ -73,7 +73,7 @@ class CitationUploadPage(BasePageTemplate):
             h.h1[self.title()],
             h.p(".text-muted")[
                 tdt(
-                    "Upload a CSV or RIS file to add citations to the dataset."
+                    "Upload a CSV or RIS file to check for duplicates before adding citations to the dataset."
                 )
             ],
             h.form(
@@ -116,6 +116,7 @@ class CitationUploadView(MustAccessReviewMixin, FormView, HtpyTemplateMixin):
         self.request.session[import_session_key(self.review.id)] = {
             "content": base64.b64encode(content).decode("ascii"),
             "format": form.cleaned_data["format"],
+            "filename": form.cleaned_data["citation_file"].name,
         }
         return HttpResponseRedirect(self.get_success_url())
 
@@ -230,7 +231,7 @@ class CitationMappingPage(BasePageTemplate):
             ],
             h.h1[self.title()],
             h.p[
-                tdt("Rows to import: {count}").format(
+                tdt("Rows to check for duplicates: {count}").format(
                     count=self.context["row_count"]
                 )
             ],
@@ -277,7 +278,7 @@ class CitationMappingPage(BasePageTemplate):
                 ],
                 h.div(".text-end.mt-3")[
                     h.button(".btn.btn-primary", type="submit")[
-                        tdt("Import citations")
+                        tdt("Review import")
                     ]
                 ],
             ],
@@ -408,11 +409,12 @@ class CitationMappingView(
 
         pending = request.session[import_session_key(self.review.id)]
         try:
-            result = import_citation_dataset(
+            batch = stage_file_import(
                 self.review,
-                base64.b64decode(pending["content"]),
-                format=pending["format"],
-                mappings=[form.mapped_name for form in self.formset.forms],
+                request.user,
+                pending.get("filename", pending["format"].upper()),
+                self.source,
+                [form.mapped_name for form in self.formset.forms],
             )
         except ValueError as exc:
             self.formset._non_form_errors = self.formset.error_class(
@@ -421,23 +423,9 @@ class CitationMappingView(
             return self.render_to_response(self.get_context_data())
 
         del request.session[import_session_key(self.review.id)]
-        messages.success(
-            request,
-            tdt(
-                "Imported citation dataset with {rows} {row_label} and {columns} {column_label}."
-            ).format(
-                rows=result.row_count,
-                row_label=tdt("row") if result.row_count == 1 else tdt("rows"),
-                columns=result.column_count,
-                column_label=(
-                    tdt("column")
-                    if result.column_count == 1
-                    else tdt("columns")
-                ),
-            ),
-        )
         return HttpResponseRedirect(
-            reverse("citation_dataset_detail", args=[self.review.id])
+            reverse("citation_import_detail", args=[self.review.id, batch.id])
+            + "?wait=1"
         )
 
     def get_context_data(self, **kwargs):

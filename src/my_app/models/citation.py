@@ -11,6 +11,7 @@ from my_app.constants import DEFAULT_CONFIDENCE
 from shortcuts import List, tdt
 
 from .citation_dataset import CitationDataset, CitationDatasetColumn
+from .citation_import import CitationSource
 from .document import FigureExtractionStatus, TextExtractionStatus
 from .screening_criteria import (
     L1ScreeningQuestion,
@@ -405,6 +406,13 @@ class Citation(models.Model):
     doi = fields.TextField(blank=True, default="", verbose_name=tdt("DOI"))
     data = models.JSONField(default=dict, blank=True, verbose_name=tdt("Data"))
     order = fields.IntegerField(verbose_name=tdt("Insertion order"))
+
+    source = fields.CharField(
+        max_length=10, choices=CitationSource.choices, blank=True, default=""
+    )
+    request = fields.ForeignKey(
+        "ImportRequest", on_delete=models.SET_NULL, null=True, blank=True
+    )
 
     document = fields.ForeignKey(
         "my_app.Document",

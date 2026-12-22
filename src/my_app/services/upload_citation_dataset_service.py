@@ -145,7 +145,7 @@ class CitationDatasetImporter:
         self.source = source
         self.mappings = mappings
 
-    def run(self):
+    def prepare(self):
         column_names = list(self.source.get_column_names())
         if not column_names or any(not name.strip() for name in column_names):
             raise ValueError("CSV header row must include column names.")
@@ -162,6 +162,29 @@ class CitationDatasetImporter:
                     "CSV rows must have the same number of values as the header."
                 )
 
+        column_specs = self._get_column_specs(mapped_names)
+        rows = [
+            {
+                "title": self._get_special_value(
+                    values, column_specs["title_index"]
+                ),
+                "abstract": self._get_special_value(
+                    values, column_specs["abstract_index"]
+                ),
+                "doi": self._get_special_value(
+                    values, column_specs["doi_index"]
+                ),
+                "data": {
+                    spec["name"]: values[spec["index"]]
+                    for spec in column_specs["data_columns"]
+                },
+            }
+            for values in row_values
+        ]
+        return [spec["name"] for spec in column_specs["data_columns"]], rows
+
+    def run(self):
+        columns, rows = self.prepare()
         with transaction.atomic():
             dataset, _ = CitationDataset.objects.get_or_create(
                 review=self.review
@@ -169,61 +192,7 @@ class CitationDatasetImporter:
             dataset = CitationDataset.objects.select_for_update().get(
                 pk=dataset.pk
             )
-            existing_by_name = {
-                name.casefold(): name
-                for name in dataset.columns.values_list("name", flat=True)
-            }
-            canonical_names = [
-                (
-                    existing_by_name.get(name.strip().casefold(), name)
-                    if name is not None
-                    else None
-                )
-                for name in mapped_names
-            ]
-            column_specs = self._get_column_specs(canonical_names)
-            columns = [
-                CitationDatasetColumn(
-                    dataset=dataset,
-                    name=column_spec["name"],
-                )
-                for column_spec in column_specs["data_columns"]
-                if column_spec["name"].casefold() not in existing_by_name
-            ]
-            CitationDatasetColumn.objects.bulk_create(columns)
-
-            rows = []
-            first_order = (
-                dataset.rows.aggregate(Max("order"))["order__max"] or 0
-            ) + 1
-            for order, values in enumerate(row_values, start=first_order):
-                rows.append(
-                    Citation(
-                        dataset=dataset,
-                        order=order,
-                        title=self._get_special_value(
-                            values, column_specs["title_index"]
-                        ),
-                        abstract=self._get_special_value(
-                            values, column_specs["abstract_index"]
-                        ),
-                        doi=self._get_special_value(
-                            values, column_specs["doi_index"]
-                        ),
-                        data={
-                            column_spec["name"]: values[column_spec["index"]]
-                            for column_spec in column_specs["data_columns"]
-                        },
-                    )
-                )
-
-            Citation.objects.bulk_create(rows)
-
-        return CitationDatasetImportResult(
-            dataset=dataset,
-            row_count=len(rows),
-            column_count=len(column_specs["data_columns"]),
-        )
+            return append_citations(dataset, columns, rows)
 
     def _get_column_specs(self, column_names):
         special_indices = {"title": None, "abstract": None, "doi": None}
@@ -265,6 +234,41 @@ class CitationDatasetImporter:
             return ""
 
         return values[index]
+
+
+def append_citations(dataset, columns, rows, **provenance):
+    """Append rows while the caller holds the dataset lock."""
+    existing = {
+        name.casefold(): name
+        for name in dataset.columns.values_list("name", flat=True)
+    }
+    canonical = {name: existing.get(name.casefold(), name) for name in columns}
+    CitationDatasetColumn.objects.bulk_create(
+        [
+            CitationDatasetColumn(dataset=dataset, name=name)
+            for name in columns
+            if name.casefold() not in existing
+        ]
+    )
+    first_order = (dataset.rows.aggregate(Max("order"))["order__max"] or 0) + 1
+    Citation.objects.bulk_create(
+        [
+            Citation(
+                dataset=dataset,
+                order=order,
+                title=row["title"],
+                abstract=row["abstract"],
+                doi=row["doi"],
+                data={
+                    canonical[key]: value for key, value in row["data"].items()
+                },
+                **provenance,
+            )
+            for order, row in enumerate(rows, start=first_order)
+        ],
+        batch_size=500,
+    )
+    return CitationDatasetImportResult(dataset, len(rows), len(columns))
 
 
 def parse_citation_dataset_source(citation_input, format="csv"):

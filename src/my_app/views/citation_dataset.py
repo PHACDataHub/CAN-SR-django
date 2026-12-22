@@ -63,6 +63,15 @@ class CitationDatasetDetailPage(BasePageTemplate):
                     ": ",
                     self.context["page_obj"].paginator.count,
                 ],
+                h.p(".mb-2")[
+                    tdt(
+                        "Staged rows appear here after you confirm their import. "
+                    ),
+                    h.a(
+                        href=reverse("review_detail", args=[review.id])
+                        + "#citation-imports"
+                    )[tdt("View citation imports")],
+                ],
                 h.div[
                     h.strong[tdt("Columns")],
                     h.ul(".mb-0.mt-2")[

@@ -1,6 +1,8 @@
+from django.db.models import Count
+
 import htpy as h
 
-from my_app.models import CitationDataset
+from my_app.models import CitationDataset, ImportRequest
 from my_app.tables.components import TableNavigation
 from shortcuts import BasePageTemplate, GenericFormWithContainer
 from shortcuts import breadcrumbs as bc
@@ -93,7 +95,7 @@ class ReviewEditPage(BasePageTemplate):
 
 
 class ReviewDetailPage(BasePageTemplate):
-    def build_stage_card(self, title, description, action):
+    def build_stage_card(self, title, description, action, extra=None):
         return h.div(".card.h-100.shadow-sm")[
             h.div(".card-body")[
                 h.div(".row.align-items-center.g-3")[
@@ -103,6 +105,7 @@ class ReviewDetailPage(BasePageTemplate):
                     ],
                     h.div(".col-auto.d-flex.align-items-center")[action,],
                 ],
+                extra,
             ]
         ]
 
@@ -227,7 +230,7 @@ class ReviewDetailPage(BasePageTemplate):
 
     def _build_dataset_stage_card(self, review):
         try:
-            review.citation_dataset
+            dataset = review.citation_dataset
         except CitationDataset.DoesNotExist:
             return self.build_stage_card(
                 tdt("Import references and criteria"),
@@ -238,6 +241,38 @@ class ReviewDetailPage(BasePageTemplate):
                 )[tdt("Upload dataset")],
             )
 
+        imports = list(
+            ImportRequest.objects.filter(review=review)
+            .exclude(filename="")
+            .annotate(staged_count=Count("prospective_citations"))
+            .order_by("-created_at", "-id")
+        )
+        import_links = None
+        if imports:
+            import_links = h.details(".mt-3", open=True)[
+                h.summary[
+                    tdt("Citation imports ({count})").format(
+                        count=len(imports)
+                    )
+                ],
+                h.ul(".mb-0")[
+                    [
+                        h.li[
+                            h.a(
+                                href=reverse(
+                                    "citation_import_detail",
+                                    args=[review.id, batch.id],
+                                )
+                            )[batch.filename],
+                            " · ",
+                            self._import_status(batch),
+                            " · ",
+                            batch.created_at.strftime("%Y-%m-%d %H:%M"),
+                        ]
+                        for batch in imports
+                    ]
+                ],
+            ]
         return self.build_stage_card(
             tdt("Import references and criteria"),
             tdt(
@@ -257,4 +292,24 @@ class ReviewDetailPage(BasePageTemplate):
                     )[f"✓ ", tdt("View dataset")],
                 ]
             ],
+            extra=h.div("#citation-imports")[
+                h.p(".mt-3.mb-0")[
+                    tdt("Citations currently in the dataset: {count}").format(
+                        count=dataset.rows.count()
+                    )
+                ],
+                import_links,
+            ],
+        )
+
+    def _import_status(self, batch):
+        if batch.status == ImportRequest.Status.IMPORTED:
+            return tdt(
+                "Imported · {imported} imported · {marked} marked as duplicate"
+            ).format(
+                imported=batch.file_counts.get("imported", 0),
+                marked=batch.file_counts.get("marked", 0),
+            )
+        return tdt("Not imported · {status} · {staged} staged").format(
+            status=batch.get_status_display(), staged=batch.staged_count
         )
