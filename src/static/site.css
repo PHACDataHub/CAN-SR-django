@@ -11,18 +11,19 @@
 
 /* end messages */
 
-
-button:focus,
-.btn:focus,
-.btn-close:focus,
-.form-select:focus,
-.form-control:focus,
-.phac_aspc_form_autocomplete_focus_ring.active,
-a:focus,
-div:focus,
-i:focus,
-input[type="checkbox"]:focus,
-input[type="radio"]:focus {
+:is(button,
+    a,
+    div,
+    section,
+    i,
+    h1, h2, h3, h4, h5, h6 input[type="checkbox"],
+    input[type="radio"],
+    .btn,
+    .btn-close,
+    .form-select,
+    .form-control,
+):focus,
+.phac_aspc_form_autocomplete_focus_ring.active {
     outline-offset: 0.125rem;
     border-color: #0535d2;
     box-shadow: 0 0 0 0.125rem white;
@@ -30,6 +31,7 @@ input[type="radio"]:focus {
     outline-style: solid;
     outline-width: 0.25rem;
 }
+
 
 
 strong>span+label {
@@ -246,7 +248,7 @@ table.table--framework-table .table-cell-content {
     overflow-wrap: anywhere;
 }
 
-.question-panel > details > dl.custom-dl {
+.question-panel>details>dl.custom-dl {
     margin: 0.5rem 0;
     padding: 0;
     border: 0;
