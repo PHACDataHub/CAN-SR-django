@@ -39,10 +39,23 @@ class ImportRequest(models.Model):
         null=True,
         blank=True,
     )
+    filename = fields.CharField(max_length=255, blank=True, default="")
+    file_columns = models.JSONField(default=list, blank=True)
+    file_counts = models.JSONField(default=dict, blank=True)
+    match_groups = models.JSONField(default=list, blank=True)
     provider_results = models.JSONField(default=dict, blank=True)
 
 
 class ProspectiveCitation(models.Model):
+    class Decision(models.TextChoices):
+        PENDING = "pending", tdt("Needs a decision")
+        KEEP = "keep", tdt("Keep for import")
+        DUPLICATE = "duplicate", tdt("Marked duplicate")
+
+    decision = fields.CharField(
+        max_length=9, choices=Decision.choices, default=Decision.KEEP
+    )
+
     request = fields.ForeignKey(
         ImportRequest,
         on_delete=models.CASCADE,

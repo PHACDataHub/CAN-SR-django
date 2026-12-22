@@ -15,6 +15,13 @@ These aren't background tasks in the technical sense, but a vague process that c
 - the task stages normalized results, removes confident DOI/PMID duplicates against the batch and destination dataset, and records removal counts before marking the request ready
 - possible matches can be read from staged results and the destination dataset. A ready request awaits user decisions before citations can enter screening
 
+### Check uploaded citations for duplicates
+- scope: one mapped CSV or RIS upload for a review's citation dataset
+- entrypoint (queue): `src/my_app/services/file_citation_import.py::stage_file_import`
+- the upload stores staged rows and queues duplicate checking after commit
+- the task removes confident matches, saves possible-match groups for stable pagination, and marks the request ready. A failed task leaves a failed request
+- confirmation requires a decision for each flagged incoming row. It rechecks confident matches under the dataset lock, appends kept rows with their import provenance, and stores the final counts
+
 ### DOI Recovery
 - hypothetical at this point, not implemented yet
 - scope

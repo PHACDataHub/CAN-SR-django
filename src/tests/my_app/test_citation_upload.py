@@ -1,4 +1,5 @@
 import base64
+from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
@@ -12,6 +13,7 @@ from my_app.models import (
     Citation,
     CitationDataset,
     CitationDatasetColumn,
+    ImportRequest,
     Review,
     ReviewUserLink,
 )
@@ -21,6 +23,7 @@ from my_app.services.upload_citation_dataset_service import (
     RisCitationDatasetImportSource,
     import_citation_dataset,
 )
+from my_app.tasks.file_citation_import import review_file_import
 
 pytestmark = pytest.mark.view
 
@@ -228,7 +231,7 @@ def test_import_citation_dataset_uses_bulk_inserts():
     assert len(queries) <= 12
 
 
-def submit_mappings(client, review, names, **overrides):
+def submit_mappings(client, review, names, *, confirm=True, **overrides):
     mapping_page = client.get(
         reverse("citation_upload_mapping", args=[review.id])
     )
@@ -250,11 +253,19 @@ def submit_mappings(client, review, names, **overrides):
             if selected:
                 data[f"form-{index}-existing_column"] = selected
     data.update(overrides)
-    return client.post(
-        reverse("citation_upload_mapping", args=[review.id]),
-        data,
-        follow=True,
+    response = client.post(
+        reverse("citation_upload_mapping", args=[review.id]), data, follow=True
     )
+    if confirm and response.redirect_chain:
+        batch = ImportRequest.objects.get(
+            review=review, status=ImportRequest.Status.PENDING
+        )
+        review_file_import.func(batch.pk)
+        return client.post(
+            reverse("citation_import_review", args=[review.id, batch.id]),
+            follow=True,
+        )
+    return response
 
 
 def test_citation_upload_creates_dataset_and_redirects(
@@ -295,14 +306,15 @@ def test_citation_upload_creates_dataset_and_redirects(
         assert pending["format"] == "csv"
         assert base64.b64decode(pending["content"]).startswith(b"title,year")
         mapping_response = vanilla_user_client.get(upload_response.url)
-        assert b"Rows to import: 2" in mapping_response.content
+        assert b"Rows to check for duplicates: 2" in mapping_response.content
         response = submit_mappings(
             vanilla_user_client, review, ["title", "year"]
         )
 
     assert response.status_code == 200
     body = response.content.decode()
-    assert "Imported citation dataset with 2 rows and 1 column." in body
+    assert "citations.csv" in body
+    assert "Imported" in body
 
     dataset = CitationDataset.objects.get(review=review)
     assert CitationDatasetColumn.objects.filter(dataset=dataset).count() == 1
@@ -450,7 +462,6 @@ def test_citation_mapping_supports_doi(vanilla_user_client, header):
     citation = dataset.rows.get()
     assert citation.doi == "10.1234/example"
     assert citation.data == {}
-    assert "10.1234/example" in response.content.decode()
     assert list(dataset.columns.values_list("name", flat=True)) == ["year"]
 
 
@@ -648,3 +659,174 @@ def test_review_detail_disables_import_button_when_dataset_exists(
     assert "View dataset" in body
     assert reverse("citation_dataset_detail", args=[review.id]) in body
     assert "✓" in body
+
+
+def test_file_import_can_resume_review_and_undo_decisions(
+    vanilla_user_client, django_capture_on_commit_callbacks
+):
+    from my_app.model_factories import CitationDatasetFactory, CitationFactory
+
+    client = vanilla_user_client
+    dataset = CitationDatasetFactory()
+    review = dataset.review
+    existing = CitationFactory(
+        dataset=dataset,
+        title="Vaccine uptake among older adults",
+        doi="10.1234/original",
+    )
+    csv = (
+        b"title,doi,year\n"
+        b"Exact match,10.1234/original,2020\n"
+        b"Vaccine uptake among older adults: A cohort study,,2020\n"
+        b"Unrelated title,,2021\n"
+    )
+    with patch_rules(can_access_review=True):
+        client.post(
+            reverse("citation_upload", args=[review.id]),
+            {
+                "format": "csv",
+                "citation_file": SimpleUploadedFile("reviews.csv", csv),
+            },
+        )
+        with patch(
+            "my_app.tasks.file_citation_import.review_file_import"
+        ) as task:
+            with django_capture_on_commit_callbacks(execute=True):
+                waiting = submit_mappings(
+                    client, review, ["title", "doi", "year"], confirm=False
+                )
+        batch = ImportRequest.objects.get(review=review)
+        task.enqueue.assert_called_once_with(batch.pk)
+        args = [review.id, batch.pk]
+        detail = reverse("citation_import_detail", args=args)
+        review_url = reverse("citation_import_review", args=args)
+        assert b"every 2s" in waiting.content
+        assert dataset.rows.count() == 1
+        assert batch.prospective_citations.count() == 3
+
+        review_file_import.func(batch.pk)
+        poll = client.get(detail + "?wait=1", HTTP_HX_REQUEST="true")
+        assert poll["HX-Redirect"] == review_url
+        home = client.get(reverse("review_detail", args=[review.id]))
+        assert detail.encode() in home.content
+        page = client.get(review_url)
+        assert b"1 to review on this page" in page.content
+        assert b"Existing citations" in page.content
+        assert b"Similar title" in page.content
+        assert detail.encode() in page.content
+        assert client.post(review_url).url == review_url
+        assert dataset.rows.count() == 1
+
+        row = batch.prospective_citations.get(decision="pending")
+        decision_url = reverse(
+            "citation_import_decision", args=[*args, 1, row.id]
+        )
+        assert (
+            client.post(decision_url, {"decision": "invalid"}).status_code
+            == 400
+        )
+        for decision, feedback in [
+            ("duplicate", b"Marked as duplicate."),
+            ("pending", b"Decision undone."),
+            ("keep", b"Kept for import."),
+            ("duplicate", b"Marked as duplicate."),
+        ]:
+            response = client.post(
+                decision_url, {"decision": decision}, HTTP_HX_REQUEST="true"
+            )
+            assert response.status_code == 200
+            assert feedback in response.content
+            assert b"autofocus" in response.content
+            assert b'hx-swap-oob="true"' in response.content
+        assert client.post(review_url).url == detail
+        assert client.post(review_url).url == detail
+
+    batch.refresh_from_db()
+    assert batch.file_counts == {
+        "uploaded": 3,
+        "automatic": 1,
+        "marked": 1,
+        "imported": 1,
+    }
+    assert existing.pk in dataset.rows.values_list("pk", flat=True)
+    imported = dataset.rows.get(request=batch)
+    assert imported.title == "Unrelated title"
+    assert imported.source == "manual_csv"
+    assert not batch.prospective_citations.exists()
+
+    with patch_rules(can_access_review=False):
+        assert client.get(detail).status_code == 403
+        assert (
+            client.post(decision_url, {"decision": "keep"}).status_code == 403
+        )
+    with patch_rules(can_access_review=True):
+        wrong_review = CitationDatasetFactory().review
+        assert (
+            client.get(
+                reverse(
+                    "citation_import_detail", args=[wrong_review.id, batch.pk]
+                )
+            ).status_code
+            == 404
+        )
+
+
+def test_failed_import_poll_stops_and_group_pagination_is_stable(
+    vanilla_user_client,
+    monkeypatch,
+):
+    from my_app.model_factories import CitationDatasetFactory
+    from my_app.models import ProspectiveCitation
+
+    monkeypatch.setattr(
+        "my_app.views.citation_file_review.GROUPS_PER_PAGE", 25
+    )
+    dataset = CitationDatasetFactory()
+    args = [dataset.review_id]
+    batch = ImportRequest.objects.create(
+        review=dataset.review,
+        dataset=dataset,
+        filename="references.ris",
+        status="failed",
+    )
+    args.append(batch.pk)
+    detail = reverse("citation_import_detail", args=args)
+    with patch_rules(can_access_review=True):
+        response = vanilla_user_client.get(
+            detail + "?wait=1", HTTP_HX_REQUEST="true"
+        )
+        assert b"Duplicate checking failed" in response.content
+        assert b"hx-trigger" not in response.content
+
+    rows = ProspectiveCitation.objects.bulk_create(
+        [
+            ProspectiveCitation(
+                request=batch, decision="pending", title=f"Citation {i}"
+            )
+            for i in range(52)
+        ]
+    )
+    batch.match_groups = [
+        [[left.id, False, right.id, "similar_title"]]
+        for left, right in zip(rows[::2], rows[1::2])
+    ]
+    batch.status = "ready"
+    batch.save(update_fields=["match_groups", "status"])
+    with patch_rules(can_access_review=True):
+        url = reverse("citation_import_review", args=args)
+        first = vanilla_user_client.get(url)
+        assert b"50 to review on this page" in first.content
+        assert b'id="duplicate-group-26"' not in first.content
+        last = vanilla_user_client.get(url + "?page=2")
+        assert b"2 to review on this page" in last.content
+        assert b"52 total" in last.content
+        assert b'id="duplicate-group-26"' in last.content
+        decision = reverse(
+            "citation_import_decision", args=[*args, 26, rows[-1].id]
+        )
+        assert vanilla_user_client.post(
+            decision, {"decision": "keep"}
+        ).url == (url + "?page=2#duplicate-group-26")
+        last = vanilla_user_client.get(url + "?page=2")
+        assert b"51 total" in last.content
+        assert b'id="duplicate-group-26"' in last.content
