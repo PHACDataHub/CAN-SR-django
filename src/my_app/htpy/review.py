@@ -1,8 +1,14 @@
-from django.db.models import Count
+from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 
 import htpy as h
 
-from my_app.models import CitationDataset, ImportRequest
+from my_app.models import (
+    Citation,
+    CitationDataset,
+    ImportRequest,
+    ProspectiveCitation,
+)
 from my_app.tables.components import TableNavigation
 from shortcuts import BasePageTemplate, GenericFormWithContainer
 from shortcuts import breadcrumbs as bc
@@ -241,10 +247,30 @@ class ReviewDetailPage(BasePageTemplate):
                 )[tdt("Upload dataset")],
             )
 
+        imported_counts = (
+            Citation.objects.filter(request_id=OuterRef("pk"))
+            .order_by()
+            .values("request_id")
+            .annotate(total=Count("pk"))
+            .values("total")
+        )
         imports = list(
             ImportRequest.objects.filter(review=review)
             .exclude(filename="")
-            .annotate(staged_count=Count("prospective_citations"))
+            .annotate(
+                staged_count=Count("prospective_citations"),
+                duplicate_count=Count(
+                    "prospective_citations",
+                    filter=Q(
+                        prospective_citations__decision=ProspectiveCitation.Decision.DUPLICATE
+                    )
+                    | Q(
+                        prospective_citations__is_machine_identified_duplicate=True,
+                        prospective_citations__decision__isnull=True,
+                    ),
+                ),
+                imported_count=Coalesce(Subquery(imported_counts), 0),
+            )
             .order_by("-created_at", "-id")
         )
         import_links = None
@@ -305,10 +331,10 @@ class ReviewDetailPage(BasePageTemplate):
     def _import_status(self, batch):
         if batch.status == ImportRequest.Status.IMPORTED:
             return tdt(
-                "Imported · {imported} imported · {marked} marked as duplicate"
+                "Imported · In dataset: {imported} · Confirmed duplicates: {duplicates}"
             ).format(
-                imported=batch.file_counts.get("imported", 0),
-                marked=batch.file_counts.get("marked", 0),
+                imported=batch.imported_count,
+                duplicates=batch.duplicate_count,
             )
         return tdt("Not imported · {status} · {staged} staged").format(
             status=batch.get_status_display(), staged=batch.staged_count

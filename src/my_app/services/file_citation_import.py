@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from my_app.models import (
@@ -9,8 +10,9 @@ from my_app.models import (
     ProspectiveCitation,
 )
 from my_app.services.citation_deduplication import (
-    delete_confident_duplicates,
-    find_possible_match_groups,
+    confident_duplicates,
+    group_match_pairs,
+    possible_match_pairs,
 )
 from my_app.services.upload_citation_dataset_service import (
     CitationDatasetImporter,
@@ -22,7 +24,15 @@ Status = ImportRequest.Status
 
 
 @transaction.atomic
-def stage_file_import(review, user, filename, source, mappings):
+def stage_file_import(
+    review,
+    user,
+    filename,
+    source,
+    mappings,
+    *,
+    deduplication=ImportRequest.Deduplication.AUTOMATIC_AND_MANUAL,
+):
     from my_app.tasks.file_citation_import import review_file_import
 
     columns, rows = CitationDatasetImporter(review, source, mappings).prepare()
@@ -32,8 +42,8 @@ def stage_file_import(review, user, filename, source, mappings):
         dataset=dataset,
         requester=user,
         filename=filename,
+        deduplication=deduplication,
         file_columns=columns,
-        file_counts={"uploaded": len(rows)},
     )
     ProspectiveCitation.objects.bulk_create(
         [
@@ -62,6 +72,15 @@ def mark_failed(batch_id):
     ).update(status=Status.FAILED, updated_at=timezone.now())
 
 
+def mark_confident_duplicates(batch):
+    rows = batch.prospective_citations.all()
+    matches = list(confident_duplicates(batch, rows))
+    rows.filter(pk__in=[pair.left.pk for pair in matches]).update(
+        is_machine_identified_duplicate=True, decision=None
+    )
+    return matches
+
+
 @transaction.atomic
 def prepare_file_review(batch_id):
     batch = (
@@ -71,38 +90,41 @@ def prepare_file_review(batch_id):
     )
     if batch is None:
         return
-    removed = delete_confident_duplicates(batch)
-    groups = [
-        sorted(
-            [
-                (
-                    pair.left.pk,
-                    isinstance(pair.right, Citation),
-                    pair.right.pk,
-                    pair.reason,
-                )
-                for pair in group
-            ]
-        )
-        for group in find_possible_match_groups(batch)
-    ]
-    groups.sort(key=lambda group: group[0])
-    pending = {left for group in groups for left, _, _, _ in group}
+    automatic_matches = []
+    if batch.removes_confident_duplicates:
+        automatic_matches = mark_confident_duplicates(batch)
+    suspected_matches = []
+    if batch.reviews_possible_duplicates:
+        suspected_matches = list(possible_match_pairs(batch))
+
+    pending = {pair.left.pk for pair in suspected_matches}
     pending.update(
-        right
-        for group in groups
-        for _, existing, right, _ in group
-        if not existing
+        pair.right.pk
+        for pair in suspected_matches
+        if isinstance(pair.right, ProspectiveCitation)
     )
     batch.prospective_citations.filter(pk__in=pending).update(
         decision=Decision.PENDING
     )
+
+    groups = [
+        sorted(
+            (
+                pair.left.pk,
+                isinstance(pair.right, Citation),
+                pair.right.pk,
+                pair.reason,
+            )
+            for pair in group
+        )
+        for group in group_match_pairs(
+            [*automatic_matches, *suspected_matches]
+        )
+    ]
+    groups.sort(key=lambda group: group[0])
     batch.match_groups = groups
-    batch.file_counts["automatic"] = sum(removed.values())
     batch.status = Status.READY
-    batch.save(
-        update_fields=["match_groups", "file_counts", "status", "updated_at"]
-    )
+    batch.save(update_fields=["match_groups", "status", "updated_at"])
 
 
 @transaction.atomic
@@ -120,11 +142,13 @@ def confirm_file_import(batch_id):
     dataset = CitationDataset.objects.select_for_update().get(
         pk=batch.dataset_id
     )
-    marked = rows.filter(decision=Decision.DUPLICATE).count()
-    rows.filter(decision=Decision.DUPLICATE).delete()
-    # The dataset may have changed while the user was reviewing the file.
-    removed = delete_confident_duplicates(batch)
-    kept = list(rows.order_by("id").values("title", "abstract", "doi", "data"))
+    kept_rows = rows.filter(
+        Q(decision=Decision.KEEP)
+        | Q(decision__isnull=True, is_machine_identified_duplicate=False),
+    )
+    kept = list(
+        kept_rows.order_by("id").values("title", "abstract", "doi", "data")
+    )
     if kept:
         append_citations(
             dataset,
@@ -133,9 +157,7 @@ def confirm_file_import(batch_id):
             request=batch,
             source=CitationSource.MANUAL_CSV,
         )
-    rows.all().delete()
-    batch.file_counts["automatic"] += sum(removed.values())
-    batch.file_counts.update(marked=marked, imported=len(kept))
+    kept_rows.delete()
     batch.status = Status.IMPORTED
-    batch.save(update_fields=["file_counts", "status", "updated_at"])
+    batch.save(update_fields=["status", "updated_at"])
     return True

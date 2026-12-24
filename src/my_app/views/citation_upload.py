@@ -13,7 +13,7 @@ from markupsafe import Markup
 from proj.form_util import StandardFormMixin
 from proj.htpy.util import static_no_cache
 
-from my_app.models import CitationDataset
+from my_app.models import CitationDataset, ImportRequest
 from my_app.router import route
 from my_app.services.file_citation_import import stage_file_import
 from my_app.services.upload_citation_dataset_service import (
@@ -214,13 +214,24 @@ ColumnMappingFormSet = formset_factory(
 )
 
 
+class CitationImportOptionsForm(forms.Form):
+    deduplication = forms.ChoiceField(
+        label=tdt("Duplicate handling"),
+        choices=ImportRequest.Deduplication.choices,
+        initial=ImportRequest.Deduplication.AUTOMATIC_AND_MANUAL,
+        widget=forms.RadioSelect,
+        required=False,
+    )
+
+
 class CitationMappingPage(BasePageTemplate):
     def title(self):
-        return tdt("Map citation columns")
+        return tdt("Import options")
 
     def content(self):
         review = self.context["review"]
         formset = self.context["formset"]
+        deduplication = self.context["options_form"]["deduplication"]
         return [
             bc.BreadcrumbTrailForReview(review)[
                 bc.BreadcrumbItem(
@@ -231,18 +242,8 @@ class CitationMappingPage(BasePageTemplate):
             ],
             h.h1[self.title()],
             h.p[
-                tdt("Rows to check for duplicates: {count}").format(
+                tdt("Rows in uploaded file: {count}").format(
                     count=self.context["row_count"]
-                )
-            ],
-            h.div(".text-muted")[
-                tdt(
-                    "Choose an existing column or create one by name for each uploaded column. Title, abstract and DOI are stored separately"
-                )
-            ],
-            h.div(".alert.alert-warning.p-1.fw-bold")[
-                tdt(
-                    "Please ensure at least one column is named 'title' and another is named 'abstract'"
                 )
             ],
             h.form(method="post", novalidate=True)[
@@ -251,6 +252,28 @@ class CitationMappingPage(BasePageTemplate):
                     name="csrfmiddlewaretoken",
                     value=get_token(self.request),
                 ),
+                h.fieldset(".mb-4", aria_describedby="machine-duplicate-help")[
+                    h.legend[h.h2(".h4")[deduplication.label]],
+                    Markup(str(deduplication.errors)),
+                    Markup(str(deduplication)),
+                    h.p("#machine-duplicate-help.form-text")[
+                        tdt(
+                            "You can choose Keep for import on machine-flagged rows. "
+                            "Untouched machine flags exclude those rows without requiring a decision."
+                        )
+                    ],
+                ],
+                h.h2(".h4")[tdt("Column mapping")],
+                h.div(".text-muted")[
+                    tdt(
+                        "Choose an existing column or create one by name for each uploaded column. Title, abstract and DOI are stored separately"
+                    )
+                ],
+                h.div(".alert.alert-warning.p-1.fw-bold")[
+                    tdt(
+                        "Please ensure at least one column is named 'title' and another is named 'abstract'"
+                    )
+                ],
                 Markup(str(formset.management_form)),
                 [
                     h.div(".alert.alert-danger")[str(error)]
@@ -372,6 +395,11 @@ class CitationMappingView(
         return list(dataset.columns.order_by("id"))
 
     @cached_property
+    def options_form(self):
+        data = self.request.POST if self.request.method == "POST" else None
+        return CitationImportOptionsForm(data)
+
+    @cached_property
     def formset(self):
         data = self.request.POST if self.request.method == "POST" else None
         return ColumnMappingFormSet(
@@ -404,7 +432,7 @@ class CitationMappingView(
                 ]
             )
             return self.render_to_response(self.get_context_data())
-        if not self.formset.is_valid():
+        if not (self.formset.is_valid() and self.options_form.is_valid()):
             return self.render_to_response(self.get_context_data())
 
         pending = request.session[import_session_key(self.review.id)]
@@ -415,6 +443,10 @@ class CitationMappingView(
                 pending.get("filename", pending["format"].upper()),
                 self.source,
                 [form.mapped_name for form in self.formset.forms],
+                deduplication=(
+                    self.options_form.cleaned_data["deduplication"]
+                    or ImportRequest.Deduplication.AUTOMATIC_AND_MANUAL
+                ),
             )
         except ValueError as exc:
             self.formset._non_form_errors = self.formset.error_class(
@@ -434,6 +466,7 @@ class CitationMappingView(
             "column_names": self.source.get_column_names(),
             "row_count": self.source.get_row_count(),
             "formset": self.formset,
+            "options_form": self.options_form,
         }
         return context
 
