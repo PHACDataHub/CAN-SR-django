@@ -111,15 +111,18 @@ class CitationMatchIndex:
             matches.update(self.identifiers.get(identifier, ()))
         return matches
 
-    def is_confident_duplicate(self, citation):
+    def confident_match(self, citation):
         matches = self.identifier_matches(citation)
         if len(matches) != 1:
-            return False
-        existing = citation_identifiers(next(iter(matches)))
-        return all(
+            return None
+        match = next(iter(matches))
+        existing = citation_identifiers(match)
+        if all(
             existing.get(kind, value) == value
             for kind, value in citation_identifiers(citation).items()
-        )
+        ):
+            return match
+        return None
 
 
 class PossibleMatchIndex(CitationMatchIndex):
@@ -177,31 +180,39 @@ def dataset_citations(import_request):
     )
 
 
-def delete_confident_duplicates(import_request):
-    """Remove confident duplicates in this request and return counts by source."""
+def confident_duplicates(import_request, rows):
     index = CitationMatchIndex(dataset_citations(import_request))
-    removed = defaultdict(int)
-    duplicate_ids = []
-    rows = import_request.prospective_citations.only(
-        "id", "request_id", "source", "title", "doi", "data"
-    ).order_by("id")
+    rows = rows.only("id", "source", "doi", "data").order_by("id")
     for row in rows:
-        if index.is_confident_duplicate(row):
-            duplicate_ids.append(row.id)
-            removed[row.source] += 1
+        match = index.confident_match(row)
+        if match is not None:
+            yield PossibleMatch(row, match, "shared_identifier")
         else:
             index.add(row)
+
+
+def delete_confident_duplicates(import_request):
+    """Remove confident duplicates in this request and return counts by source."""
+    rows = import_request.prospective_citations.all()
+    removed = defaultdict(int)
+    duplicate_ids = []
+    for pair in confident_duplicates(import_request, rows):
+        duplicate_ids.append(pair.left.pk)
+        removed[pair.left.source] += 1
     if duplicate_ids:
-        rows.filter(id__in=duplicate_ids).delete()
+        rows.filter(pk__in=duplicate_ids).delete()
     return removed
 
 
 def possible_match_pairs(import_request):
     index = PossibleMatchIndex(dataset_citations(import_request))
     rows = list(
-        import_request.prospective_citations.only(
-            "id", "request_id", "title", "doi", "data"
-        ).order_by("id")
+        import_request.prospective_citations.filter(
+            is_machine_identified_duplicate=False
+        )
+        .exclude(decision=ProspectiveCitation.Decision.DUPLICATE)
+        .only("id", "request_id", "title", "doi", "data")
+        .order_by("id")
     )
     for row in rows:
         index.add(row)
@@ -224,9 +235,13 @@ def find_possible_matches(import_request):
 
 
 def find_possible_match_groups(import_request):
+    return group_match_pairs(possible_match_pairs(import_request))
+
+
+def group_match_pairs(pairs):
     """Return connected groups of direct matches and their reasons."""
     edges = defaultdict(set)
-    for pair in possible_match_pairs(import_request):
+    for pair in pairs:
         edges[pair.left].add(pair)
         edges[pair.right].add(pair)
 

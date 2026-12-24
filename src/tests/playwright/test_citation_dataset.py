@@ -230,6 +230,13 @@ def test_file_import_review_resumes_and_confirms(
         )
     ).to_be_visible()
     save_screenshot("ready-to-confirm")
+    page.get_by_role("link", name="Preview rows for import").click()
+    expect(page.get_by_role("heading", level=1)).to_have_text(
+        "Preview rows for import"
+    )
+    save_screenshot("preview-from-confirmation")
+    page.get_by_role("link", name="Return to review and confirmation").click()
+    expect(confirm).to_be_enabled()
 
     detail_url = reverse(
         "citation_import_detail", args=[dataset.review_id, batch.pk]
@@ -272,19 +279,30 @@ def test_file_import_review_resumes_and_confirms(
     save_screenshot("import-details-ready")
 
     resume.click()
-    expect(page.get_by_text("All decisions made.")).to_be_visible()
+    expect(page.get_by_text("All reviewer decisions made.")).to_be_visible()
     confirm.click()
     expect(page).to_have_url(detail_url)
-    expect(page.get_by_role("link", name="View dataset")).to_be_visible()
     expect(
         page.get_by_role("term").filter(
-            has_text="Rows imported into the dataset"
+            has_text="Imported rows in the dataset"
         )
     ).to_be_visible()
+    expect(
+        page.get_by_role("link", name="View dataset", exact=True)
+    ).to_have_count(0)
     save_screenshot("import-details-confirmed")
+    page.get_by_role("link", name="View rows not imported").click()
+    expect(
+        page.get_by_role("rowheader", name=cohort, exact=True)
+    ).to_be_visible()
+    expect(
+        page.get_by_role("rowheader", name=follow_up, exact=True)
+    ).to_have_count(0)
+    expect(page.locator("tr.table-danger, tr.table-warning")).to_have_count(0)
+    save_screenshot("rows-not-imported")
     page.goto(reverse("review_detail", args=[dataset.review_id]))
     expect(import_card).to_contain_text(
-        "Imported · 2 imported · 1 marked as duplicate"
+        "Imported · In dataset: 2 · Confirmed duplicates: 1"
     )
     expect(import_card).to_contain_text(
         "Citations currently in the dataset: 3"
@@ -303,7 +321,6 @@ def paginated_file_import(citation_dataset):
         dataset=dataset,
         filename="pagination.csv",
         status=models.ImportRequest.Status.READY,
-        file_counts={"uploaded": 5, "automatic": 0},
     )
     rows = models.ProspectiveCitation.objects.bulk_create(
         [
@@ -421,7 +438,7 @@ def test_next_unresolved_group_focuses_across_pages(
 
     second.get_by_role("button", name="Keep for import", exact=False).click()
     expect(
-        second.get_by_text("All decisions made.", exact=False)
+        second.get_by_text("All reviewer decisions made.", exact=False)
     ).to_have_class("fw-bold text-success")
     expect(
         page.get_by_text("1 to review on this page · 4 total")
@@ -482,3 +499,274 @@ def test_only_unresolved_group_can_be_reached_from_every_page(
     expect(bottom).to_have_count(0)
     expect(page.get_by_role("button", name="Confirm import")).to_be_enabled()
     save_screenshot("all-decisions-made")
+
+
+@pytest.mark.parametrize(
+    ("mode", "automatic", "pending", "imported"),
+    [
+        ("automatic_and_manual", 1, 1, 2),
+        ("automatic_only", 1, 0, 2),
+        ("manual_only", 0, 2, 3),
+        ("skip_deduplication", 0, 0, 3),
+    ],
+)
+def test_file_import_duplicate_handling(
+    page, citation_dataset, save_screenshot, mode, automatic, pending, imported
+):
+    from my_app.tasks.file_citation_import import review_file_import
+
+    dataset, _, original = citation_dataset
+    page.set_viewport_size({"width": 1280, "height": 1150})
+    page.goto(reverse("citation_upload", args=[dataset.review_id]))
+    page.locator('input[type="file"]').set_input_files(
+        {
+            "name": "community.csv",
+            "mimeType": "text/csv",
+            "buffer": (
+                "title,abstract,doi\n"
+                f"{original.title},Confident match,{original.doi}\n"
+                f"{original.title}: A cohort study,Suspected match,\n"
+                "Another study,Summary,\n"
+            ).encode(),
+        }
+    )
+    page.get_by_role("button", name="Continue to column mapping").click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Import options")
+    expect(page.get_by_role("heading", level=2)).to_have_text(
+        ["Duplicate handling", "Column mapping"]
+    )
+    expect(
+        page.locator(
+            'input[name="deduplication"][value="automatic_and_manual"]'
+        )
+    ).to_be_checked()
+    page.locator(f'input[name="deduplication"][value="{mode}"]').check()
+    save_screenshot(f"{mode}-column-mapping")
+    page.get_by_role("button", name="Review import").click()
+
+    batch = models.ImportRequest.objects.get(dataset=dataset)
+    assert batch.deduplication == mode
+    review_file_import.func(batch.pk)
+    batch.refresh_from_db()
+    assert batch.prospective_citations.count() == 3
+    assert (
+        batch.prospective_citations.filter(
+            decision__isnull=True, is_machine_identified_duplicate=True
+        ).count()
+        == automatic
+    )
+    assert (
+        batch.prospective_citations.filter(decision="pending").count()
+        == pending
+    )
+
+    confirm = page.get_by_role("button", name="Confirm import")
+    if pending:
+        expect(confirm).to_be_disabled()
+    else:
+        expect(confirm).to_be_enabled()
+    choice_label = batch.get_deduplication_display()
+    expect(page.get_by_text(choice_label, exact=False)).to_be_visible()
+    override_machine_match = mode == "automatic_only"
+    if automatic:
+        group = page.get_by_role("region", name="Group 1")
+        show_records = group.get_by_text(
+            "Show records and change decisions", exact=True
+        )
+        marked = group.get_by_text("Marked duplicate (1)", exact=True)
+        keep_machine = group.get_by_role(
+            "button", name=f"Keep for import: {original.title}", exact=True
+        )
+        expect(
+            group.get_by_text("Machine decisions made", exact=True)
+        ).to_have_class("fw-bold text-muted")
+        if pending:
+            expect(
+                group.get_by_text("Pending 1 decision", exact=True)
+            ).to_have_class("fw-bold text-danger")
+        else:
+            expect(
+                group.get_by_text("All reviewer decisions made.", exact=True)
+            ).to_have_count(0)
+            show_records.click()
+        marked.click()
+        expect(keep_machine).to_be_visible()
+        if override_machine_match:
+            keep_machine.click()
+            show_records.click()
+            group.get_by_role(
+                "button", name=f"Undo decision: {original.title}", exact=True
+            ).click()
+            expect(confirm).to_be_enabled()
+            show_records.click()
+            marked.click()
+            save_screenshot(f"{mode}-confirmation")
+            keep_machine.click()
+            show_records.click()
+            expect(
+                group.get_by_text("Kept for confirmation", exact=True)
+            ).to_be_visible()
+    if not override_machine_match:
+        save_screenshot(f"{mode}-confirmation")
+    if pending:
+        page.get_by_role(
+            "button",
+            name=f"Keep for import: {original.title}: A cohort study",
+            exact=True,
+        ).click()
+    if pending == 2:
+        page.get_by_role(
+            "button", name=f"Keep for import: {original.title}", exact=True
+        ).click()
+    if automatic and pending:
+        expect(
+            group.get_by_text("All reviewer decisions made.", exact=True)
+        ).to_have_class("fw-bold text-success")
+        expect(
+            group.get_by_text("Machine decisions made", exact=True)
+        ).to_be_visible()
+        show_records.click()
+        marked.click()
+        save_screenshot(f"{mode}-all-decisions-made")
+    expect(confirm).to_be_enabled()
+    confirm.click()
+    expect(page.get_by_text("Imported rows in the dataset")).to_be_visible()
+    expect(page.get_by_text(choice_label, exact=False)).to_be_visible()
+    save_screenshot(f"{mode}-import-details")
+    batch.refresh_from_db()
+    assert (
+        dataset.rows.filter(request=batch).count()
+        == imported + override_machine_match
+    )
+
+    excluded = automatic - override_machine_match
+    page.get_by_role("link", name="View rows not imported").click()
+    expect(page.get_by_role("heading", level=1)).to_have_text(
+        "Rows not imported"
+    )
+    expect(
+        page.get_by_text(f"Duplicate rows not imported: {excluded}")
+    ).to_be_visible()
+    expect(page.locator("tr.table-danger, tr.table-warning")).to_have_count(0)
+    expect(page.get_by_text("Another study", exact=True)).to_have_count(0)
+    if excluded:
+        expect(
+            page.get_by_role("rowheader", name=original.title, exact=True)
+        ).to_be_visible()
+        expect(
+            page.get_by_text("Confirmed duplicate", exact=True)
+        ).to_be_visible()
+    else:
+        expect(
+            page.get_by_text(
+                "There are no retained duplicate rows for this import."
+            )
+        ).to_be_visible()
+    save_screenshot(f"{mode}-rows-not-imported")
+
+
+def test_cancel_file_import(page, citation_dataset, save_screenshot):
+    dataset, _, _ = citation_dataset
+    batch = models.ImportRequest.objects.create(
+        review=dataset.review,
+        dataset=dataset,
+        filename="community.csv",
+        status=models.ImportRequest.Status.READY,
+    )
+    page.goto(
+        reverse("citation_import_detail", args=[dataset.review_id, batch.pk])
+    )
+    cancel = page.get_by_role("button", name="Cancel import", exact=True)
+    modal = page.locator("#cancel-citation-import-modal")
+    save_screenshot("import-detail")
+    cancel.click()
+    expect(modal).to_be_visible()
+    save_screenshot("confirmation")
+    modal.get_by_role("button", name="Keep import").click()
+    expect(modal).to_be_hidden()
+    assert models.ImportRequest.objects.filter(pk=batch.pk).exists()
+
+    cancel.click()
+    modal.get_by_role("checkbox").check()
+    modal.get_by_role("button", name="Discard import").click()
+    expect(
+        page.get_by_text("Citation import canceled.", exact=True)
+    ).to_be_visible()
+    assert not models.ImportRequest.objects.filter(pk=batch.pk).exists()
+    save_screenshot("canceled")
+
+
+def test_preview_rows_for_import(page, citation_dataset, save_screenshot):
+    dataset, _, _ = citation_dataset
+    batch = models.ImportRequest.objects.create(
+        review=dataset.review,
+        dataset=dataset,
+        filename="community.csv",
+        status=models.ImportRequest.Status.READY,
+        file_columns=["Publication year"],
+    )
+    models.ProspectiveCitation.objects.bulk_create(
+        [
+            models.ProspectiveCitation(
+                request=batch,
+                source=models.CitationSource.MANUAL_CSV,
+                title=f"Community health study {number:02}",
+                abstract="Study of access to local health services.",
+                data={"Publication year": "2024"},
+            )
+            for number in range(1, 27)
+        ]
+        + [
+            models.ProspectiveCitation(
+                request=batch,
+                source=models.CitationSource.MANUAL_CSV,
+                title=f"Excluded {decision}",
+                decision=decision,
+            )
+            for decision in (
+                models.ProspectiveCitation.Decision.PENDING,
+                models.ProspectiveCitation.Decision.DUPLICATE,
+            )
+        ]
+        + [
+            models.ProspectiveCitation(
+                request=batch,
+                source=models.CitationSource.MANUAL_CSV,
+                title="Machine-flagged study",
+                is_machine_identified_duplicate=True,
+            )
+        ]
+    )
+
+    page.goto(
+        reverse("citation_import_detail", args=[dataset.review_id, batch.pk])
+    )
+    page.get_by_role("link", name="Preview rows for import").click()
+    expect(page.get_by_text("Rows in this import: 29")).to_be_visible()
+    table = page.get_by_role("table", name="Preview rows for import")
+    expect(
+        table.get_by_role("columnheader", name="Publication year")
+    ).to_be_visible()
+    expect(table.get_by_role("row")).to_have_count(26)
+    expect(table.get_by_text("2024")).to_have_count(25)
+    save_screenshot("first-page")
+
+    page.get_by_role("link", name="Next page").click()
+    expect(table.get_by_role("row")).to_have_count(5)
+    expect(table.locator("tr.table-warning")).to_contain_text(
+        "Suspected duplicate"
+    )
+    expect(table.locator("tr.table-danger")).to_have_text(
+        [
+            re.compile("Marked duplicate"),
+            re.compile("Machine-flagged duplicate"),
+        ]
+    )
+    expect(
+        table.get_by_role("rowheader", name="Community health study 26")
+    ).to_be_visible()
+    save_screenshot("last-page")
+    page.get_by_role("link", name="Previous page").click()
+    expect(
+        table.get_by_role("rowheader", name="Community health study 01")
+    ).to_be_visible()

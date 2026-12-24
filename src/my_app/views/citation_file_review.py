@@ -2,9 +2,10 @@ import json
 from bisect import bisect_right
 from collections import defaultdict
 
+from django import forms
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.http import (
     Http404,
     HttpResponse,
@@ -17,27 +18,35 @@ from django.utils.cache import add_never_cache_headers
 from django.utils.functional import cached_property
 
 import htpy as h
+from django_htmx.http import HttpResponseClientRedirect
 
+from proj.htpy.modal_component import ModalComponent
 from proj.htpy.util import static_no_cache
 
 from my_app.models import Citation, ImportRequest, ProspectiveCitation
 from my_app.router import route
 from my_app.services.file_citation_import import confirm_file_import
 from my_app.views.view_utils import MustAccessReviewMixin
-from shortcuts import BasePageTemplate, HtpyTemplateMixin
+from shortcuts import (
+    BasePageTemplate,
+    FormView,
+    GenericForm,
+    HtpyTemplateMixin,
+)
 from shortcuts import breadcrumbs as bc
 from shortcuts import messages, reverse, tdt
 
 Status = ImportRequest.Status
 Decision = ProspectiveCitation.Decision
 GROUPS_PER_PAGE = 2
+PREVIEW_ROWS_PER_PAGE = 25
 
 
-def ImportBreadcrumbs(review, batch, reviewing=False):
-    if reviewing:
+def ImportBreadcrumbs(review, batch, review_title=None):
+    if review_title is not None:
         return bc.BreadcrumbTrailForReview(review)[
             bc.BreadcrumbItem(label=batch.filename, href=detail_url(batch)),
-            bc.BreadcrumbItem(label=tdt("Review duplicates")),
+            bc.BreadcrumbItem(label=review_title),
         ]
     return bc.BreadcrumbTrailForReview(review)[
         bc.BreadcrumbItem(label=batch.filename)
@@ -52,6 +61,14 @@ def review_url(batch):
     return reverse("citation_import_review", args=[batch.review_id, batch.pk])
 
 
+def preview_url(batch):
+    return reverse("citation_import_preview", args=[batch.review_id, batch.pk])
+
+
+def cancel_url(batch):
+    return reverse("citation_import_cancel", args=[batch.review_id, batch.pk])
+
+
 def CsrfInput(request):
     return h.input(
         type="hidden", name="csrfmiddlewaretoken", value=get_token(request)
@@ -59,28 +76,28 @@ def CsrfInput(request):
 
 
 def decision_counts(batch):
-    return dict(
+    counts = defaultdict(int)
+    for row in (
         batch.prospective_citations.order_by()
-        .values("decision")
+        .values("decision", "is_machine_identified_duplicate")
         .annotate(total=Count("id"))
-        .values_list("decision", "total")
-    )
+    ):
+        decision = ProspectiveCitation.resolve_decision(
+            row["decision"], row["is_machine_identified_duplicate"]
+        )
+        counts[decision] += row["total"]
+    return counts
 
 
 def ImportCounts(batch, decisions):
-    counts = batch.file_counts
     if batch.status == Status.IMPORTED:
         outcome = (
-            tdt("Rows imported into the dataset"),
-            counts.get("imported", 0),
+            tdt("Imported rows in the dataset"),
+            Citation.objects.filter(request=batch).count(),
         )
     else:
         outcome = (tdt("Rows still staged"), sum(decisions.values()))
-    items = [
-        (tdt("Rows uploaded"), counts.get("uploaded", 0)),
-        outcome,
-        (tdt("Duplicates removed automatically"), counts.get("automatic", 0)),
-    ]
+    items = [outcome]
     if batch.status == Status.READY:
         items.extend(
             [
@@ -97,8 +114,8 @@ def ImportCounts(batch, decisions):
     if batch.status in (Status.READY, Status.IMPORTED):
         items.append(
             (
-                tdt("Marked as duplicate"),
-                counts.get("marked", decisions.get(Decision.DUPLICATE, 0)),
+                tdt("Confirmed duplicates"),
+                decisions.get(Decision.DUPLICATE, 0),
             )
         )
     return h.dl(".row")[
@@ -112,14 +129,21 @@ def ImportCounts(batch, decisions):
 def ImportStatus(batch):
     waiting = batch.status in (Status.PENDING, Status.RUNNING)
     poll_url = None
+    content = None
     if waiting:
         poll_url = detail_url(batch) + "?wait=1"
+        message = tdt(
+            "Checking for duplicates. You can return to this import from the review home."
+        )
+        if (
+            batch.deduplication
+            == ImportRequest.Deduplication.SKIP_DEDUPLICATION
+        ):
+            message = tdt(
+                "Preparing your import. You can return to this import from the review home."
+            )
         content = [
-            h.p[
-                tdt(
-                    "Checking for duplicates. You can return to this import from the review home."
-                )
-            ],
+            h.p[message],
             h.a(href=poll_url)[tdt("Check status")],
         ]
     elif batch.status == Status.FAILED:
@@ -135,11 +159,14 @@ def ImportStatus(batch):
             h.a(".btn.btn-primary", href=review_url(batch))[
                 tdt("Review and confirm import")
             ],
+            h.a(".btn.btn-outline-primary.ms-2", href=preview_url(batch))[
+                tdt("Preview rows for import")
+            ],
         ]
-    else:
-        content = h.a(
-            href=reverse("citation_dataset_detail", args=[batch.review_id])
-        )[tdt("View dataset")]
+    elif batch.status == Status.IMPORTED:
+        content = h.a(".btn.btn-outline-primary", href=preview_url(batch))[
+            tdt("View rows not imported")
+        ]
     return h.div(
         "#file-import-status",
         hx_get=poll_url,
@@ -162,6 +189,14 @@ def ImportStatus(batch):
     ]
 
 
+def SelectedDuplicateHandling(batch):
+    return h.p[
+        h.strong[tdt("Duplicate handling")],
+        " · ",
+        batch.get_deduplication_display(),
+    ]
+
+
 class CitationImportDetailPage(BasePageTemplate):
     def title(self):
         return tdt("Citation import")
@@ -171,7 +206,19 @@ class CitationImportDetailPage(BasePageTemplate):
         return [
             ImportBreadcrumbs(self.context["review"], batch),
             h.h1[batch.filename],
+            SelectedDuplicateHandling(batch),
             ImportStatus(batch),
+            (
+                h.button(
+                    ".btn.btn-outline-danger.mt-3",
+                    type="button",
+                    hx_get=cancel_url(batch),
+                    hx_target="#modal-slot",
+                    hx_swap="innerHTML",
+                )[tdt("Cancel import")]
+                if batch.status != Status.IMPORTED
+                else None
+            ),
         ]
 
 
@@ -210,6 +257,199 @@ class CitationImportDetailView(FileImportMixin, HtpyTemplateMixin):
         if request.htmx:
             return HttpResponse(str(ImportStatus(self.batch)))
         return self.render_to_response(self.get_context_data())
+
+
+def ImportPreviewRow(row, file_columns, *, finalized):
+    row_class = None
+    label = tdt("Will be imported")
+    if row.effective_decision == Decision.PENDING:
+        row_class = "table-warning"
+        label = tdt("Suspected duplicate")
+    elif row.effective_decision == Decision.DUPLICATE:
+        label = tdt("Confirmed duplicate")
+        if not finalized:
+            row_class = "table-danger"
+            label = tdt("Marked duplicate")
+            if row.is_machine_identified_duplicate and row.decision is None:
+                label = tdt("Machine-flagged duplicate")
+            label = h.fragment[
+                h.span(".fw-bold.me-1", aria_hidden="true")["✕"], label
+            ]
+    return h.tr(class_=row_class)[
+        h.td[label],
+        h.th(scope="row")[row.title or tdt("Untitled citation")],
+        h.td[row.abstract],
+        h.td(".text-break")[row.doi],
+        [h.td(".text-break")[row.data.get(name, "")] for name in file_columns],
+    ]
+
+
+class CitationImportPreviewPage(BasePageTemplate):
+    @property
+    def finalized(self):
+        return self.context["batch"].status == Status.IMPORTED
+
+    def title(self):
+        if self.finalized:
+            return tdt("Rows not imported")
+        return tdt("Preview rows for import")
+
+    def content(self):
+        batch = self.context["batch"]
+        rows = batch.prospective_citations.order_by("pk")
+        count_label = tdt("Rows in this import: {count}")
+        if self.finalized:
+            rows = rows.filter(
+                Q(decision=Decision.DUPLICATE)
+                | Q(
+                    decision__isnull=True, is_machine_identified_duplicate=True
+                )
+            )
+            count_label = tdt("Duplicate rows not imported: {count}")
+        page = Paginator(rows, PREVIEW_ROWS_PER_PAGE).get_page(
+            self.request.GET.get("page")
+        )
+        return [
+            ImportBreadcrumbs(
+                self.context["review"], batch, review_title=self.title()
+            ),
+            h.h1[self.title()],
+            h.p[batch.filename],
+            h.p[count_label.format(count=page.paginator.count)],
+            (
+                h.p[
+                    h.a(href=review_url(batch))[
+                        tdt("Return to review and confirmation")
+                    ]
+                ]
+                if not self.finalized
+                else None
+            ),
+            ImportPagination(page, preview_url(batch), self.title()),
+            self.render_table(page, batch.file_columns),
+        ]
+
+    def render_table(self, page, file_columns):
+        if not page:
+            if self.finalized:
+                return h.p[
+                    tdt(
+                        "There are no retained duplicate rows for this import."
+                    )
+                ]
+            return h.p[tdt("There are no rows to preview.")]
+        columns = [
+            tdt("Status"),
+            tdt("Title"),
+            tdt("Abstract"),
+            tdt("DOI"),
+            *file_columns,
+        ]
+        return h.div(
+            ".table-responsive",
+            tabindex="0",
+            role="region",
+            aria_label=self.title(),
+        )[
+            h.table(".table.table-striped.table-bordered")[
+                h.caption(".visually-hidden")[self.title()],
+                h.thead[h.tr[[h.th(scope="col")[name] for name in columns]]],
+                h.tbody[
+                    [
+                        ImportPreviewRow(
+                            row, file_columns, finalized=self.finalized
+                        )
+                        for row in page
+                    ]
+                ],
+            ]
+        ]
+
+
+@route(
+    "reviews/<int:review_id>/citation-imports/<int:import_id>/preview/",
+    name="citation_import_preview",
+)
+class CitationImportPreviewView(FileImportMixin, HtpyTemplateMixin):
+    template_component = CitationImportPreviewPage
+
+    def get(self, request, *args, **kwargs):
+        if self.batch.status not in (Status.READY, Status.IMPORTED):
+            return HttpResponseRedirect(detail_url(self.batch))
+        return self.render_to_response(self.get_context_data())
+
+
+class CancelCitationImportForm(forms.Form):
+    confirm = forms.BooleanField(
+        label=tdt(
+            "I confirm that I want to discard this import and its staged rows."
+        )
+    )
+
+
+@route(
+    "reviews/<int:review_id>/citation-imports/<int:import_id>/cancel/",
+    name="citation_import_cancel",
+)
+class CancelCitationImportView(FileImportMixin, FormView):
+    form_class = CancelCitationImportForm
+    form_id = "cancel-citation-import-form"
+
+    def get(self, request, *args, **kwargs):
+        return self.render_modal(self.get_form())
+
+    def form_invalid(self, form):
+        return self.render_modal(form)
+
+    @transaction.atomic
+    def form_valid(self, form):
+        batch = get_object_or_404(
+            ImportRequest.objects.select_for_update().exclude(
+                status=Status.IMPORTED
+            ),
+            pk=self.batch.pk,
+        )
+        batch.delete()
+        messages.success(self.request, tdt("Citation import canceled."))
+        url = (
+            reverse("review_detail", args=[self.review.pk])
+            + "#citation-imports"
+        )
+        if self.request.htmx:
+            return HttpResponseClientRedirect(url)
+        return HttpResponseRedirect(url)
+
+    def render_modal(self, form):
+        batch = self.batch
+        if batch.status == Status.IMPORTED:
+            raise Http404
+        url = cancel_url(batch)
+        return HttpResponse(
+            ModalComponent(
+                title=tdt("Cancel citation import"),
+                modal_id="cancel-citation-import-modal",
+                footer=h.fragment[
+                    h.button(
+                        ".btn.btn-secondary",
+                        type="button",
+                        data_modal_close=True,
+                    )[tdt("Keep import")],
+                    h.button(
+                        ".btn.btn-danger", type="submit", form=self.form_id
+                    )[tdt("Discard import")],
+                ],
+            )[
+                h.p[batch.filename],
+                h.form(
+                    id=self.form_id,
+                    method="post",
+                    action=url,
+                    hx_post=url,
+                    hx_target="#modal-slot",
+                    hx_swap="innerHTML",
+                )[GenericForm(form)],
+            ]
+        )
 
 
 def incoming_ids(group):
@@ -281,6 +521,16 @@ class FileReviewPageData:
         return self.counts.get(Decision.PENDING, 0)
 
 
+def ImportReviewInstructions(batch):
+    if batch.reviews_possible_duplicates:
+        return h.p[
+            tdt(
+                "Only rows with possible matches appear in the groups. Rows without possible matches are kept automatically. Confirm the import to add all kept rows to the dataset."
+            )
+        ]
+    return h.p[tdt("Confirm the import to add kept rows to the dataset.")]
+
+
 def ReviewSummary(data, request, *, oob=False):
     on_page = sum(
         row.decision == Decision.PENDING for row in data.incoming.values()
@@ -294,28 +544,29 @@ def ReviewSummary(data, request, *, oob=False):
             )
         ],
         ImportCounts(data.batch, data.counts),
-        h.p[
-            tdt(
-                "Only rows with possible matches appear in the groups. Rows without possible matches are kept automatically. Confirm the import to add all kept rows to the dataset."
-            )
-        ],
-        h.form(method="post", action=review_url(data.batch))[
+        ImportReviewInstructions(data.batch),
+        h.form(
+            ".d-flex.flex-wrap.gap-2",
+            method="post",
+            action=review_url(data.batch),
+        )[
             CsrfInput(request),
             h.button(
                 ".btn.btn-primary", type="submit", disabled=bool(data.pending)
             )[tdt("Confirm import")],
+            h.a(".btn.btn-outline-primary", href=preview_url(data.batch))[
+                tdt("Preview rows for import")
+            ],
         ],
     ]
 
 
-def ReviewPagination(data):
-    page = data.page
-    url = review_url(data.batch)
+def ImportPagination(page, url, label):
     if page.paginator.num_pages <= 1:
         return None
     return h.nav(
         ".d-flex.gap-3.align-items-center.my-3",
-        aria_label=tdt("Duplicate groups"),
+        aria_label=label,
     )[
         (
             h.a(href=f"{url}?page={page.previous_page_number()}")[
@@ -340,12 +591,14 @@ def ReviewPagination(data):
 def ReviewRow(request, batch, number, row, reasons, existing=False):
     title = row.title or tdt("Untitled citation")
     actions = None
-    if not existing:
+    if not existing and (
+        row.decision is not None or row.is_machine_identified_duplicate
+    ):
         choices = [
             (Decision.KEEP, tdt("Keep for import")),
             (Decision.DUPLICATE, tdt("Mark as duplicate")),
         ]
-        if row.decision != Decision.PENDING:
+        if row.decision in (Decision.KEEP, Decision.DUPLICATE):
             choices.append((Decision.PENDING, tdt("Undo decision")))
         url = reverse(
             "citation_import_decision",
@@ -374,7 +627,7 @@ def ReviewRow(request, batch, number, row, reasons, existing=False):
                     ),
                 )[label]
                 for decision, label in choices
-                if decision != row.decision
+                if decision != row.effective_decision
             ],
         ]
     return h.li(".list-group-item")[
@@ -467,7 +720,7 @@ def ReviewGroup(request, data, number, group, *, feedback=None):
     ]
     by_decision = defaultdict(list)
     for row in incoming:
-        by_decision[row.decision].append(row)
+        by_decision[row.effective_decision].append(row)
     pending = by_decision[Decision.PENDING]
     kept = by_decision[Decision.KEEP]
     marked = by_decision[Decision.DUPLICATE]
@@ -519,10 +772,19 @@ def ReviewGroup(request, data, number, group, *, feedback=None):
         ),
     ]
     if not pending:
-        sections = h.details[
-            h.summary[tdt("Show records and change decisions")], sections
-        ]
-    status = tdt("All decisions made.")
+        summary = tdt("Show records")
+        if any(
+            row.decision is not None or row.is_machine_identified_duplicate
+            for row in incoming
+        ):
+            summary = tdt("Show records and change decisions")
+        sections = h.details[h.summary[summary], sections]
+    has_human_decisions = any(row.decision is not None for row in incoming)
+    has_machine_decisions = any(
+        row.is_machine_identified_duplicate and row.decision is None
+        for row in marked
+    )
+    status = tdt("All reviewer decisions made.")
     status_class = "text-success"
     if pending:
         status_class = "text-danger"
@@ -541,13 +803,20 @@ def ReviewGroup(request, data, number, group, *, feedback=None):
             h.h2(
                 ".h5", id=heading_id, tabindex="-1", autofocus=bool(feedback)
             )[tdt("Group {number}").format(number=number)],
-            h.p(class_=f"fw-bold {status_class}", role="status")[
+            h.div(".d-flex.flex-column.gap-1.text-sm-end", role="status")[
+                h.span(".visually-hidden")[feedback] if feedback else None,
                 (
-                    h.span(".visually-hidden")[feedback, " "]
-                    if feedback
+                    h.span(class_=f"fw-bold {status_class}")[status]
+                    if has_human_decisions
                     else None
                 ),
-                status,
+                (
+                    h.span(".fw-bold.text-muted")[
+                        tdt("Machine decisions made")
+                    ]
+                    if has_machine_decisions
+                    else None
+                ),
             ],
         ],
         sections,
@@ -556,18 +825,24 @@ def ReviewGroup(request, data, number, group, *, feedback=None):
 
 class CitationImportReviewPage(BasePageTemplate):
     def title(self):
+        batch = self.context["data"].batch
+        if not batch.reviews_possible_duplicates and not batch.match_groups:
+            return tdt("Confirm citation import")
         return tdt("Review duplicates")
 
     def content(self):
         data = self.context["data"]
         return [
             ImportBreadcrumbs(
-                self.context["review"], data.batch, reviewing=True
+                self.context["review"], data.batch, review_title=self.title()
             ),
             h.h1[self.title()],
             h.p[data.batch.filename],
+            SelectedDuplicateHandling(data.batch),
             ReviewSummary(data, self.request),
-            ReviewPagination(data),
+            ImportPagination(
+                data.page, review_url(data.batch), tdt("Duplicate groups")
+            ),
             NextUnresolvedGroup(data, "top"),
             [
                 ReviewGroup(self.request, data, number, group)
@@ -577,7 +852,7 @@ class CitationImportReviewPage(BasePageTemplate):
             ],
             (
                 h.p[tdt("No possible duplicates were found.")]
-                if not data.page
+                if data.batch.reviews_possible_duplicates and not data.page
                 else None
             ),
             NextUnresolvedGroup(data, "bottom"),
@@ -609,8 +884,13 @@ class CitationImportReviewView(FileImportMixin, HtpyTemplateMixin):
         )
 
     def post(self, request, *args, **kwargs):
-        if confirm_file_import(self.batch.pk):
-            return HttpResponseRedirect(detail_url(self.batch))
+        batch = self.batch
+        try:
+            confirmed = confirm_file_import(batch.pk)
+        except ImportRequest.DoesNotExist as exc:
+            raise Http404 from exc
+        if confirmed:
+            return HttpResponseRedirect(detail_url(batch))
         messages.error(
             request,
             tdt(
@@ -642,8 +922,19 @@ class CitationImportDecisionView(FileImportMixin):
         decision = request.POST.get("decision")
         if decision not in Decision.values:
             return HttpResponseBadRequest()
-        row = get_object_or_404(batch.prospective_citations, pk=row_id)
+        row = get_object_or_404(
+            batch.prospective_citations.filter(
+                Q(decision__isnull=False)
+                | Q(is_machine_identified_duplicate=True)
+            ),
+            pk=row_id,
+        )
         row.decision = decision
+        if (
+            decision == Decision.PENDING
+            and row.is_machine_identified_duplicate
+        ):
+            row.decision = None
         row.save(update_fields=["decision"])
         page = (group_number - 1) // GROUPS_PER_PAGE + 1
         if not request.htmx:

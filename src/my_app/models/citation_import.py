@@ -15,6 +15,20 @@ class CitationSource(models.TextChoices):
 
 
 class ImportRequest(models.Model):
+    class Deduplication(models.TextChoices):
+        AUTOMATIC_AND_MANUAL = "automatic_and_manual", tdt(
+            "Pre-mark confident duplicates for exclusion and review suspected duplicates"
+        )
+        AUTOMATIC_ONLY = "automatic_only", tdt(
+            "Pre-mark confident duplicates for exclusion and keep all other rows for import"
+        )
+        MANUAL_ONLY = "manual_only", tdt(
+            "Manually review all detected duplicates, including confident matches"
+        )
+        SKIP_DEDUPLICATION = "skip_deduplication", tdt(
+            "Skip deduplication and import all rows"
+        )
+
     class Status(models.TextChoices):
         PENDING = "pending", tdt("Pending")
         RUNNING = "running", tdt("Running")
@@ -39,11 +53,30 @@ class ImportRequest(models.Model):
         null=True,
         blank=True,
     )
+    deduplication = fields.CharField(
+        max_length=32,
+        choices=Deduplication.choices,
+        default=Deduplication.AUTOMATIC_AND_MANUAL,
+    )
+
     filename = fields.CharField(max_length=255, blank=True, default="")
     file_columns = models.JSONField(default=list, blank=True)
-    file_counts = models.JSONField(default=dict, blank=True)
     match_groups = models.JSONField(default=list, blank=True)
     provider_results = models.JSONField(default=dict, blank=True)
+
+    @property
+    def removes_confident_duplicates(self):
+        return self.deduplication in (
+            self.Deduplication.AUTOMATIC_AND_MANUAL,
+            self.Deduplication.AUTOMATIC_ONLY,
+        )
+
+    @property
+    def reviews_possible_duplicates(self):
+        return self.deduplication in (
+            self.Deduplication.AUTOMATIC_AND_MANUAL,
+            self.Deduplication.MANUAL_ONLY,
+        )
 
 
 class ProspectiveCitation(models.Model):
@@ -53,8 +86,24 @@ class ProspectiveCitation(models.Model):
         DUPLICATE = "duplicate", tdt("Marked duplicate")
 
     decision = fields.CharField(
-        max_length=9, choices=Decision.choices, default=Decision.KEEP
+        max_length=9, choices=Decision.choices, null=True, blank=True
     )
+
+    is_machine_identified_duplicate = fields.BooleanField(default=False)
+
+    @classmethod
+    def resolve_decision(cls, decision, is_machine_identified_duplicate):
+        if decision is not None:
+            return decision
+        if is_machine_identified_duplicate:
+            return cls.Decision.DUPLICATE
+        return cls.Decision.KEEP
+
+    @property
+    def effective_decision(self):
+        return self.resolve_decision(
+            self.decision, self.is_machine_identified_duplicate
+        )
 
     request = fields.ForeignKey(
         ImportRequest,

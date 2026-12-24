@@ -306,7 +306,7 @@ def test_citation_upload_creates_dataset_and_redirects(
         assert pending["format"] == "csv"
         assert base64.b64decode(pending["content"]).startswith(b"title,year")
         mapping_response = vanilla_user_client.get(upload_response.url)
-        assert b"Rows to check for duplicates: 2" in mapping_response.content
+        assert b"Rows in uploaded file: 2" in mapping_response.content
         response = submit_mappings(
             vanilla_user_client, review, ["title", "year"]
         )
@@ -678,7 +678,7 @@ def test_file_import_can_resume_review_and_undo_decisions(
         b"title,doi,year\n"
         b"Exact match,10.1234/original,2020\n"
         b"Vaccine uptake among older adults: A cohort study,,2020\n"
-        b"Unrelated title,,2021\n"
+        b"Unrelated title,10.1234/late-match,2021\n"
     )
     with patch_rules(can_access_review=True):
         client.post(
@@ -717,6 +717,33 @@ def test_file_import_can_resume_review_and_undo_decisions(
         assert client.post(review_url).url == review_url
         assert dataset.rows.count() == 1
 
+        machine_match = batch.prospective_citations.get(
+            is_machine_identified_duplicate=True
+        )
+        assert machine_match.decision is None
+        batch.refresh_from_db()
+        assert [
+            machine_match.pk,
+            True,
+            existing.pk,
+            "shared_identifier",
+        ] in batch.match_groups[0]
+        machine_url = reverse(
+            "citation_import_decision", args=[*args, 1, machine_match.pk]
+        )
+        assert (
+            client.post(machine_url, {"decision": "keep"}).status_code == 302
+        )
+        machine_match.refresh_from_db()
+        assert machine_match.is_machine_identified_duplicate
+        assert machine_match.decision == "keep"
+        assert (
+            client.post(machine_url, {"decision": "pending"}).status_code
+            == 302
+        )
+        machine_match.refresh_from_db()
+        assert machine_match.decision is None
+
         row = batch.prospective_citations.get(decision="pending")
         decision_url = reverse(
             "citation_import_decision", args=[*args, 1, row.id]
@@ -738,21 +765,22 @@ def test_file_import_can_resume_review_and_undo_decisions(
             assert feedback in response.content
             assert b"autofocus" in response.content
             assert b'hx-swap-oob="true"' in response.content
+        # This match arrived after preparation, so the keep decision still applies.
+        CitationFactory(dataset=dataset, doi="10.1234/late-match")
         assert client.post(review_url).url == detail
         assert client.post(review_url).url == detail
 
     batch.refresh_from_db()
-    assert batch.file_counts == {
-        "uploaded": 3,
-        "automatic": 1,
-        "marked": 1,
-        "imported": 1,
-    }
     assert existing.pk in dataset.rows.values_list("pk", flat=True)
     imported = dataset.rows.get(request=batch)
     assert imported.title == "Unrelated title"
     assert imported.source == "manual_csv"
-    assert not batch.prospective_citations.exists()
+    assert set(
+        batch.prospective_citations.values_list("title", "decision")
+    ) == {
+        ("Exact match", None),
+        ("Vaccine uptake among older adults: A cohort study", "duplicate"),
+    }
 
     with patch_rules(can_access_review=False):
         assert client.get(detail).status_code == 403
@@ -830,3 +858,50 @@ def test_failed_import_poll_stops_and_group_pagination_is_stable(
         last = vanilla_user_client.get(url + "?page=2")
         assert b"51 total" in last.content
         assert b'id="duplicate-group-26"' in last.content
+
+
+@pytest.mark.parametrize("status", ImportRequest.Status.values)
+def test_cancel_file_import_requires_confirmation_and_unimported_status(
+    vanilla_user_client, status
+):
+    from my_app.model_factories import CitationDatasetFactory, CitationFactory
+    from my_app.models import CitationSource, ProspectiveCitation
+
+    dataset = CitationDatasetFactory()
+    citation = CitationFactory(dataset=dataset)
+    batch = ImportRequest.objects.create(
+        review=dataset.review,
+        dataset=dataset,
+        filename="citations.csv",
+        status=status,
+    )
+    staged = ProspectiveCitation.objects.create(
+        request=batch,
+        source=CitationSource.MANUAL_CSV,
+        title="Staged citation",
+    )
+    url = reverse("citation_import_cancel", args=[dataset.review_id, batch.pk])
+    with patch_rules(can_access_review=False):
+        assert (
+            vanilla_user_client.post(url, {"confirm": "on"}).status_code == 403
+        )
+
+    with patch_rules(can_access_review=True):
+        response = vanilla_user_client.post(url)
+        assert response.status_code == (
+            404 if status == ImportRequest.Status.IMPORTED else 200
+        )
+        assert ImportRequest.objects.filter(pk=batch.pk).exists()
+
+        response = vanilla_user_client.post(url, {"confirm": "on"})
+        if status == ImportRequest.Status.IMPORTED:
+            assert response.status_code == 404
+            assert ImportRequest.objects.filter(pk=batch.pk).exists()
+        else:
+            assert response.status_code == 302
+            assert not ImportRequest.objects.filter(pk=batch.pk).exists()
+            assert not ProspectiveCitation.objects.filter(
+                pk=staged.pk
+            ).exists()
+            review_file_import.func(batch.pk)
+        assert Citation.objects.filter(pk=citation.pk).exists()

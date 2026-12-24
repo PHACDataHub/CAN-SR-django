@@ -19,8 +19,19 @@ These aren't background tasks in the technical sense, but a vague process that c
 - scope: one mapped CSV or RIS upload for a review's citation dataset
 - entrypoint (queue): `src/my_app/services/file_citation_import.py::stage_file_import`
 - the upload stores staged rows and queues duplicate checking after commit
-- the task removes confident matches, saves possible-match groups for stable pagination, and marks the request ready. A failed task leaves a failed request
-- confirmation requires a decision for each flagged incoming row. It rechecks confident matches under the dataset lock, appends kept rows with their import provenance, and stores the final counts
+- the task uses the duplicate handling option stored on the request, saves any match groups for stable pagination, and marks the request ready. A failed task leaves a failed request
+
+| Option | Automatic removal | Manual review |
+| --- | --- | --- |
+| Automatic and manual (default) | Flags confident matches as duplicates | Flags suspected matches among remaining rows |
+| Automatic only | Flags confident matches as duplicates | Keeps all remaining rows for import |
+| Manual only | None | Flags all detected matches, including confident matches |
+| Skip | None | Keeps all uploaded rows for import |
+
+- canceling an unimported request removes its staged rows. The task exits if the request has already been removed.
+- confident matches appear in the paginated duplicate groups without requiring a human decision. Their machine flag is stored separately from reviewer decisions. Reviewers can keep a machine-flagged row, and undoing that decision restores the automatic exclusion.
+- the preview shows kept rows, suspected duplicates awaiting review, and confirmed duplicates. Confirmed duplicates stay on the request as staged records after confirmation.
+- all modes require import confirmation, and any flagged rows require decisions first. Automatic modes flag confident matches during preparation. Confirmation appends the rows currently marked to keep under the dataset lock, and records their import provenance. Import summaries count retained duplicates and citations currently linked to the request.
 
 ### DOI Recovery
 - hypothetical at this point, not implemented yet
