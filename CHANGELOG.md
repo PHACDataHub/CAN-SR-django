@@ -5,6 +5,13 @@ skip the technical section; it records maintenance and development work.
 
 See our [user-facing-issues](https://github.com/PHACDataHub/CAN-SR-django/issues?q=is%3Aissue+state%3Aopen+label%3Auser-facing) for a list of open user-facing features and bugs that we're already aware of. 
 
+## [8.0.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v7.0.0...v8.0.0) (2026-12-24)
+
+
+### User-facing changes
+
+* de-duplication tweaks ([#128](https://github.com/PHACDataHub/CAN-SR-django/issues/128)) ([d0186ea](https://github.com/PHACDataHub/CAN-SR-django/commit/d0186ea0ef424a7e91088358b7c65974c9899c93))
+
 ## [7.0.0](https://github.com/PHACDataHub/CAN-SR-django/compare/v6.0.0...v7.0.0) (2026-12-22)
 
 
